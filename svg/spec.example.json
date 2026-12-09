@@ -41,6 +41,12 @@
     "prep_colors": 16,
     "background_hex": "#ffffff",
     "sweep_max_candidates": 12,
-    "pitch_shift": false
+    "pitch_shift": false,
+    "tools": {
+      "background_removal": false,
+      "upscale": false,
+      "quantize": false,
+      "svgo": false
+    }
   }
 }

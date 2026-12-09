@@ -62,6 +62,29 @@ ASPECT_TOLERANCE = 0.02
 BG_STDDEV_THRESHOLD = 16.0
 
 
+class MissingTool(Exception):
+    """An optional step was switched ON but its tool is not available.
+
+    Raised rather than skipped: with the tools baked into the container image,
+    a step that is requested and cannot run is a broken bake, not a graceful
+    degradation.  ``_prep`` turns this into exit code 3 and a sidecar record.
+    """
+
+    def __init__(self, step, entry):
+        self.step = step
+        self.entry = entry
+        self.tool = entry.get("tool")
+        self.remedy = entry.get("remedy")
+        super().__init__("%s is enabled in spec.print.tools but %s is not "
+                         "available -- %s" % (step, self.tool, self.remedy))
+
+
+def _switched_off(entry):
+    """The step record for a transform the spec left switched off."""
+    return {"ran": False, "enabled": False,
+            "skipped": "%s is off (default)" % entry.get("setting")}
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -475,33 +498,80 @@ def _write_inverse(img, out_dir, stem, spec, invert_mode="photometric"):
 
 
 def _apply_fixes(img, spec, notes):
+    """Apply the optional transforms, each gated by its ``print.tools`` switch.
+
+    OFF is the default for every step: baking a tool into the image must not
+    change the artwork by itself.  A step that is switched ON but has no tool
+    behind it raises :class:`MissingTool` -- the run stops with the reason
+    instead of quietly skipping the transform the operator asked for.
+    """
     popt = fc.print_options(spec)
+    plan = {s["step"]: s for s in fc.tool_plan(spec)["steps"]}
     target, _dpi = _target(spec)
     steps = {"background_removal": None, "upscale": None,
              "quantize": None, "flatten_alpha": None}
 
-    if popt.get("assume_opaque_bg"):
+    # --- background removal (rembg) --------------------------------------
+    bg = plan["background_removal"]
+    if not bg["enabled"]:
+        steps["background_removal"] = _switched_off(bg)
+    elif popt.get("assume_opaque_bg"):
         steps["background_removal"] = {"ran": False,
                                        "skipped": "spec.print.assume_opaque_bg "
-                                                  "is true"}
+                                                  "is true",
+                                       "enabled": True}
+    elif not bg["present"]:
+        raise MissingTool("background_removal", bg)
     else:
         img, steps["background_removal"] = _run_rembg(img, notes)
+        steps["background_removal"]["enabled"] = True
 
-    img, steps["upscale"] = _run_upscale(img, target, notes)
+    # --- upscale (realesrgan, else Pillow LANCZOS) ------------------------
+    up = plan["upscale"]
+    if not up["enabled"]:
+        steps["upscale"] = _switched_off(up)
+    else:
+        img, steps["upscale"] = _run_upscale(img, target, notes)
+        steps["upscale"]["enabled"] = True
+        steps["upscale"]["preferred_tool_present"] = bool(
+            fc.which(fc.TOOL_STEPS["upscale"]["tool"]))
 
+    # --- colour quantisation (pngquant) -----------------------------------
+    qz = plan["quantize"]
     prep_colors = popt.get("prep_colors")
-    if prep_colors is None:
-        steps["quantize"] = {"ran": False,
+    if not qz["enabled"]:
+        steps["quantize"] = _switched_off(qz)
+    elif prep_colors is None:
+        steps["quantize"] = {"ran": False, "enabled": True,
                              "skipped": "spec.print.prep_colors is null"}
+    elif not qz["present"]:
+        raise MissingTool("quantize", qz)
     else:
         img, steps["quantize"] = _run_quantize(img, int(prep_colors), notes)
+        steps["quantize"]["enabled"] = True
 
+    # --- alpha flattening (no tool, always applies in --fix) --------------
     bg_hex = popt.get("background_hex") or "#ffffff"
     img, steps["flatten_alpha"] = _run_flatten(img, bg_hex)
 
     if img.mode != "RGB":
         img = img.convert("RGB")
     return img, steps
+
+
+def _print_tools(plan, prefix=""):
+    """One line per optional step: is it switched on, and can it run?
+
+    The switch is the interesting part now that the tools ship baked into the
+    image -- "installed" no longer implies "used".
+    """
+    print("%stools (spec.print.tools.x: true enables, false/absent disables):"
+          % prefix)
+    for step in plan["steps"]:
+        mark = {"on": "on", "off": "off", "missing": "MISSING"}[step["effective"]]
+        print("%s  %-19s %-8s %s" % (prefix, step["step"], mark, step["detail"]))
+    for problem in plan["problems"]:
+        print("%s  spec warning: %s" % (prefix, problem))
 
 
 # --------------------------------------------------------------------------
@@ -561,10 +631,12 @@ def _prep(input_path, spec, out_dir, fix):
     checks = _checks_for(input_path, spec, img)
     acceptable = not any(c["status"] == "fail" for c in checks)
 
+    plan = fc.tool_plan(spec)
     versions = {
         "rembg": fc.tool_version("rembg"),
         "realesrgan": fc.tool_version("realesrgan-ncnn-vulkan"),
         "pngquant": fc.tool_version("pngquant"),
+        "svgo": fc.tool_version("svgo"),
         "pillow": fc.package_version("Pillow"),
     }
 
@@ -607,6 +679,7 @@ def _prep(input_path, spec, out_dir, fix):
             "checks": checks,
             "notes": notes,
             "versions": versions,
+            "tools": plan,
         }
         fc.write_json(sidecar_path, sidecar)
         print("prep_raster: CHECK mode -- %s -> %s (%sacceptable)"
@@ -615,20 +688,45 @@ def _prep(input_path, spec, out_dir, fix):
             print("  (re-encoded %s -> PNG; pixels unchanged)" % img.format)
         for c in checks:
             print("  [%s] %s: %s" % (c["status"], c["check"], c["detail"]))
-        missing = [tool for tool in
-                   ("rembg", "realesrgan-ncnn-vulkan", "pngquant")
-                   if versions.get(tool) is None]
-        if missing:
-            print("  --fix tools not installed: %s (install them, then re-run "
-                  "with --fix)" % ", ".join(missing))
+        _print_tools(plan, prefix="  ")
         print("  sidecar: %s" % sidecar_path)
         if inverse.get("ran"):
             print("  inverse twin: %s (%s)" % (inverse["file"], inverse["mode"]))
         print("  re-run with --fix to apply the optional transforms")
         return 0
 
-    # FIX mode: apply the transforms, aspect-preserving.
-    img, steps = _apply_fixes(img, spec, notes)
+    # FIX mode: apply the transforms, aspect-preserving.  A step that is
+    # switched ON but has no tool behind it stops the run here, with the
+    # sidecar written so the reason survives the exit.
+    try:
+        img, steps = _apply_fixes(img, spec, notes)
+    except MissingTool as exc:
+        sidecar = {
+            "tool": "prep_raster.py",
+            "generated": _now(),
+            "mode": "fix",
+            "input": {"file": input_path, "ext": ext,
+                      "sha256": fc.sha256_file(input_path),
+                      "size_bytes": os.path.getsize(input_path),
+                      "mode": orig_mode, "size_px": list(orig_size)},
+            "already_vector": False,
+            "output": None,
+            "failed": {"step": exc.step, "tool": exc.tool,
+                       "reason": str(exc), "remedy": exc.remedy},
+            "acceptable": acceptable,
+            "checks": checks,
+            "tools": plan,
+            "versions": versions,
+            "notes": notes,
+        }
+        fc.write_json(sidecar_path, sidecar)
+        print("prep_raster: FAILED -- %s" % exc, file=sys.stderr)
+        print("  nothing was written to %s (the source is untouched)" % out_path,
+              file=sys.stderr)
+        print("  either install/bake %s, or set \"%s\": false in the spec"
+              % (exc.tool, exc.entry.get("setting")), file=sys.stderr)
+        print("  sidecar: %s" % sidecar_path, file=sys.stderr)
+        return 3
     img.save(out_path, "PNG")
     with Image.open(out_path) as _src:
         inverse = _write_inverse(_src, out_dir, stem, spec)
@@ -649,6 +747,7 @@ def _prep(input_path, spec, out_dir, fix):
         "acceptable": acceptable,
         "checks": checks,
         "steps": steps,
+        "tools": plan,
         "versions": versions,
         "notes": notes,
     }

@@ -37,6 +37,226 @@ PRINT_DEFAULTS = {
 # The dpi used for prep/trace when spec.print.dpi is absent.
 DEFAULT_DPI = 300
 
+# ---------------------------------------------------------------------------
+# The optional-tool switches (spec.print.tools.*)
+# ---------------------------------------------------------------------------
+# Every optional step is OFF unless the spec turns it on.  Presence of a binary
+# is NOT a request to use it: pngquant is baked into the container image, so
+# "is it installed?" stopped being a usable signal.  A step that is enabled but
+# whose tool is missing is reported as missing (see tool_plan) -- the pipeline
+# never quietly substitutes a different transform for one you asked for.
+#
+# ``tool``     binary looked up on PATH
+# ``module``   Python module that also satisfies the step (rembg 2.x ships no CLI)
+# ``remedy``   what to do when it is missing
+# ``fallback`` the step can still run without ``tool`` via this path
+TOOL_STEPS = {
+    "background_removal": {
+        "tool": "rembg",
+        "module": "rembg",
+        "purpose": "knock the background out of the raster before tracing",
+        "remedy": "pip install 'rembg[cpu]' (the image does not bake it)",
+    },
+    "upscale": {
+        "tool": "realesrgan-ncnn-vulkan",
+        "purpose": "upscale the raster to spec.dimensions at spec.print.dpi",
+        "fallback": "Pillow LANCZOS",
+        "remedy": "host-only (needs a Vulkan device); the container falls back "
+                  "to Pillow LANCZOS, which needs no extra tool",
+    },
+    "quantize": {
+        "tool": "pngquant",
+        "purpose": "reduce the raster to spec.print.prep_colors before tracing",
+        "remedy": "baked into the container image; on a host: "
+                  "apt-get install pngquant",
+    },
+    "svgo": {
+        "tool": "svgo",
+        "purpose": "stage-3 byte cleanup of a traced SVG "
+                   "(scripts/svgo_print.yml), via scripts/svgo_clean.py",
+        "remedy": "NOT baked into the image (needs a Node runtime); on a host: "
+                  "npm install -g svgo",
+    },
+}
+
+# Off by default, deliberately: an unset key must never transform artwork.
+TOOL_DEFAULTS = {step: False for step in TOOL_STEPS}
+
+# Tools the back half cannot run without.  These are not switchable -- they are
+# reported by tool_plan() so a container can prove its own bake landed.
+REQUIRED_TOOLS = {
+    "inkscape": "renders SVGs to raster (proof + fidelity diff)",
+    "gs": "PDF colour separation (Layer B)",
+    "qpdf": "PDF inspection (Layer B)",
+    "pdfinfo": "poppler-utils: placed-bitmap resolution + colour space",
+    "pdfimages": "poppler-utils: embedded image inspection",
+    "potrace": "documented fallback tracer",
+}
+
+# The Python distribution that the pipeline itself depends on (not a switch).
+REQUIRED_PYTHON = {"vtracer": "raster -> vector tracing (the sweep backend)"}
+
+
+def tool_switch_values():
+    """The accepted spellings for a ``print.tools.<step>`` value.
+
+    ``auto`` is deliberately NOT accepted: it used to mean "use it if the
+    binary is on PATH", which made the artwork depend on how a host happened to
+    be provisioned.  A boolean is the whole contract now.
+    """
+    return (True, False)
+
+
+def tool_settings(spec):
+    """``{step: bool}`` from ``spec.print.tools``, merged over the defaults.
+
+    Unknown keys and non-boolean values are ignored (the default stands), and
+    the reason is reported by :func:`tool_plan` so a typo in a spec is visible
+    rather than silently behaving like ``false``.  A hand-written spec is data,
+    not a crash.
+    """
+    out = dict(TOOL_DEFAULTS)
+    block = (spec or {}).get("print") or {}
+    if not isinstance(block, dict):
+        return out
+    declared = block.get("tools")
+    if not isinstance(declared, dict):
+        return out
+    for step in TOOL_STEPS:
+        if step in declared and isinstance(declared[step], bool):
+            out[step] = declared[step]
+    return out
+
+
+def _declared_problems(spec):
+    """Spec mistakes in ``print.tools`` -- reported, never fatal."""
+    problems = []
+    block = (spec or {}).get("print") or {}
+    declared = block.get("tools") if isinstance(block, dict) else None
+    if declared is None:
+        return problems
+    if not isinstance(declared, dict):
+        return ["print.tools is %s, expected an object" % type(declared).__name__]
+    for step, value in sorted(declared.items()):
+        if step not in TOOL_STEPS:
+            problems.append("print.tools.%s is not a known step" % step)
+        elif not isinstance(value, bool):
+            problems.append("print.tools.%s is %r, expected true or false"
+                            % (step, value))
+    return problems
+
+
+def module_present(name):
+    """True when a Python module is importable (rembg 2.x has no CLI binary)."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def step_presence(step):
+    """(present, version, via) for one optional step's tool.
+
+    ``via`` is "binary" for a PATH hit ("rembg-cli"), "python module" for a
+    module-only install, and None when neither satisfies the step.  A step with
+    a declared ``fallback`` is always present -- the fallback is a real path,
+    not a silent substitution.
+    """
+    entry = TOOL_STEPS[step]
+    binary = which(entry["tool"])
+    if binary:
+        return True, tool_version(entry["tool"]), "binary"
+    module = entry.get("module")
+    if module and module_present(module):
+        return True, package_version(module), "python module"
+    if entry.get("fallback"):
+        return True, package_version("Pillow"), "fallback: %s" % entry["fallback"]
+    return False, None, None
+
+
+def tool_plan(spec, required=None):
+    """The resolved state of every tool the pipeline can use.
+
+    One source of truth for ``prep_raster.py`` (which acts on it),
+    ``scripts/tool_status.py`` (which prints it) and the runner's ``/health``
+    (which exposes it to the studio UI).
+
+    Returns a dict::
+
+        {"spec_key": "print.tools",
+         "steps": [{"step", "enabled", "setting", "tool", "present", "version",
+                    "via", "effective", "purpose", "remedy"}],
+         "required": [{"tool", "present", "version", "purpose"}],
+         "python": [{"module", "present", "version", "purpose"}],
+         "missing": [step, ...],       # enabled but no tool behind it
+         "problems": [...],            # spec typos, non-fatal
+         "ok": bool}                   # False == an enabled step is unusable
+    """
+    settings = tool_settings(spec)
+    steps = []
+    for step in sorted(TOOL_STEPS):
+        entry = TOOL_STEPS[step]
+        enabled = bool(settings.get(step))
+        present, version, via = step_presence(step)
+        if not enabled:
+            effective = "off"
+            detail = "spec.print.tools.%s is false (default: off)" % step
+        elif present:
+            effective = "on"
+            detail = "%s: %s" % (via or "tool", entry["tool"])
+        else:
+            effective = "missing"
+            detail = "%s not found -- %s" % (entry["tool"], entry["remedy"])
+        steps.append({
+            "step": step,
+            "enabled": enabled,
+            "setting": "print.tools.%s" % step,
+            "tool": entry["tool"],
+            "present": present,
+            "version": version,
+            "via": via,
+            "fallback": entry.get("fallback"),
+            "effective": effective,
+            "purpose": entry["purpose"],
+            "remedy": entry["remedy"],
+            "detail": detail,
+        })
+
+    required_list = []
+    for name, purpose in sorted((required or REQUIRED_TOOLS).items()):
+        path = which(name)
+        required_list.append({
+            "tool": name,
+            "present": path is not None,
+            "path": path,
+            "version": tool_version(name) if path else None,
+            "purpose": purpose,
+        })
+
+    python_list = []
+    for module, purpose in sorted(REQUIRED_PYTHON.items()):
+        present = module_present(module)
+        python_list.append({
+            "module": module,
+            "present": present,
+            "version": package_version(module) if present else None,
+            "purpose": purpose,
+        })
+
+    missing = [s["step"] for s in steps if s["effective"] == "missing"]
+    problems = _declared_problems(spec)
+    return {
+        "spec_key": "print.tools",
+        "steps": steps,
+        "required": required_list,
+        "python": python_list,
+        "missing": missing,
+        "problems": problems,
+        "ok": not missing,
+    }
+
 
 def load_json(path):
     """Read a JSON file.  Raises the underlying error on failure (the caller

@@ -173,7 +173,8 @@ def test_fix_mode_preserves_aspect_ratio(tmp_path, monkeypatch):
     img = Image.new("RGB", (100, 50), "#ffffff")
     src = tmp_path / "art.png"
     img.save(src, "PNG")
-    spec = make_spec(tmp_path, dpi=20)
+    # upscale is OPT-IN (spec.print.tools.*), so it has to be asked for.
+    spec = make_spec(tmp_path, dpi=20, tools={"upscale": True})
     code, out_dir = _run(tmp_path, str(src), spec, fix=True)
 
     assert code == 0
@@ -187,6 +188,162 @@ def test_fix_mode_preserves_aspect_ratio(tmp_path, monkeypatch):
     up = sidecar["steps"]["upscale"]
     assert up["ran"] is True
     assert up["aspect_preserved"] is True
+
+
+def test_fix_mode_leaves_every_optional_step_off_by_default(tmp_path, monkeypatch):
+    """The default is OFF for every optional transform (#60).
+
+    Presence of a binary is not a request to use it: the container ships
+    pngquant/rembg/svgo baked in, so "is it installed?" stopped being a usable
+    signal. An unset key must never transform artwork.
+    """
+    real_which = fc.which
+
+    def fake_which(name):
+        if name in ("rembg", "realesrgan-ncnn-vulkan", "pngquant"):
+            return None
+        return real_which(name)
+
+    monkeypatch.setattr(prep_raster.fc, "which", fake_which)
+
+    src = make_raster(tmp_path / "art.png")
+    spec = make_spec(tmp_path, dpi=20)
+    code, out_dir = _run(tmp_path, str(src), spec, fix=True)
+
+    assert code == 0
+    sidecar = _load_sidecar(out_dir)
+    assert sidecar["mode"] == "fix"
+    for step in ("background_removal", "upscale", "quantize"):
+        assert sidecar["steps"][step]["ran"] is False, step
+        assert sidecar["steps"][step]["enabled"] is False, step
+    # and the plan says so, per step, with the switch that governs it
+    steps = {s["step"]: s for s in sidecar["tools"]["steps"]}
+    assert steps["upscale"]["effective"] == "off"
+    assert steps["background_removal"]["effective"] == "off"
+    assert steps["quantize"]["effective"] == "off"
+    assert sidecar["tools"]["missing"] == []
+
+
+def test_an_enabled_step_with_no_tool_stops_the_run(tmp_path, monkeypatch):
+    """Enabled-but-missing is a hard stop, not a silent skip (#60).
+
+    Exit code 3, a sidecar recording step/tool/reason/remedy, and the source
+    file untouched. `quantize` is the step that has NO declared fallback -- it
+    cannot run at all without pngquant, so requesting it and lacking it is a
+    broken request rather than a degradation.
+    """
+    real_which = fc.which
+
+    def fake_which(name):
+        if name in ("rembg", "realesrgan-ncnn-vulkan", "pngquant"):
+            return None
+        return real_which(name)
+
+    monkeypatch.setattr(prep_raster.fc, "which", fake_which)
+
+    src = make_raster(tmp_path / "art.png")
+    before = fc.sha256_file(src)
+    spec = make_spec(tmp_path, tools={"quantize": True})
+    code, out_dir = _run(tmp_path, str(src), spec, fix=True)
+
+    assert code == 3
+    assert not os.path.exists(os.path.join(out_dir, "art.prepped.png"))
+    assert fc.sha256_file(src) == before, "the source must be untouched"
+
+    sidecar = _load_sidecar(out_dir)
+    assert sidecar["output"] is None
+    failed = sidecar["failed"]
+    assert failed["step"] == "quantize"
+    assert failed["tool"] == "pngquant"
+    assert failed["remedy"]
+    assert sidecar["tools"]["missing"] == ["quantize"]
+    assert sidecar["tools"]["ok"] is False
+
+
+def test_upscale_falls_back_to_pillow_and_says_so(tmp_path, monkeypatch):
+    """`upscale` declares a Pillow LANCZOS fallback, so it is never missing.
+
+    The sidecar records that the PREFERRED tool was absent, which is the
+    difference between "ran the good path" and "ran the declared fallback".
+    """
+    real_which = fc.which
+
+    def fake_which(name):
+        if name in ("realesrgan-ncnn-vulkan",):
+            return None
+        return real_which(name)
+
+    monkeypatch.setattr(prep_raster.fc, "which", fake_which)
+
+    img = Image.new("RGB", (100, 50), "#ffffff")
+    src = tmp_path / "art.png"
+    img.save(src, "PNG")
+    spec = make_spec(tmp_path, dpi=20, tools={"upscale": True})
+    code, out_dir = _run(tmp_path, str(src), spec, fix=True)
+
+    assert code == 0
+    sidecar = _load_sidecar(out_dir)
+    up = sidecar["steps"]["upscale"]
+    assert up["ran"] is True
+    assert up["tool"] == "pillow"
+    assert up["preferred_tool_present"] is False
+    step = {s["step"]: s for s in sidecar["tools"]["steps"]}["upscale"]
+    assert step["effective"] == "on"
+    assert step["via"] == "fallback: Pillow LANCZOS"
+
+
+def test_spec_typos_are_reported_not_fatal(tmp_path, monkeypatch):
+    """An unknown step key or a non-boolean value is a warning, never a crash.
+
+    `auto` is deliberately not accepted: it used to mean "use it if it is on
+    PATH", which made the artwork depend on how a host was provisioned.
+    """
+    real_which = fc.which
+
+    def fake_which(name):
+        if name in ("rembg", "realesrgan-ncnn-vulkan", "pngquant"):
+            return None
+        return real_which(name)
+
+    monkeypatch.setattr(prep_raster.fc, "which", fake_which)
+
+    src = make_raster(tmp_path / "art.png")
+    spec = make_spec(tmp_path, dpi=20,
+                     tools={"upscale": "auto", "warp": True})
+    code, out_dir = _run(tmp_path, str(src), spec, fix=True)
+
+    assert code == 0
+    sidecar = _load_sidecar(out_dir)
+    problems = sidecar["tools"]["problems"]
+    assert any("upscale" in p and "auto" in p for p in problems), problems
+    assert any("warp" in p and "not a known step" in p for p in problems), problems
+    # a typo must not silently switch a step on
+    assert sidecar["steps"]["upscale"]["enabled"] is False
+
+
+def test_tool_plan_reports_required_tools_and_python(tmp_path, monkeypatch):
+    """`tool_plan` is one source of truth: the optional switches AND the tools
+    the back half cannot run without, so a container can prove its bake landed.
+    """
+    plan = fc.tool_plan({"print": {"tools": {"upscale": True}}})
+    assert plan["spec_key"] == "print.tools"
+    assert {s["step"] for s in plan["steps"]} == set(fc.TOOL_STEPS)
+    assert {r["tool"] for r in plan["required"]} == set(fc.REQUIRED_TOOLS)
+    assert [p["module"] for p in plan["python"]] == ["vtracer"]
+    assert plan["ok"] is True  # upscale has a declared Pillow fallback
+
+
+def test_tool_settings_merges_over_off_defaults():
+    assert fc.tool_settings(None) == fc.TOOL_DEFAULTS
+    assert fc.tool_settings({"print": {}}) == fc.TOOL_DEFAULTS
+    assert fc.tool_settings({"print": {"tools": {"quantize": True}}})["quantize"] is True
+    # a non-dict print.tools is ignored, and the default stands
+    assert fc.tool_settings({"print": {"tools": ["upscale"]}}) == fc.TOOL_DEFAULTS
+
+
+def test_module_present_detects_a_module_only_install():
+    assert fc.module_present("json") is True
+    assert fc.module_present("no_such_module_exists_here") is False
 
 
 def test_missing_optional_tools_do_not_crash_check_mode(tmp_path, monkeypatch):

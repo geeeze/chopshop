@@ -11,6 +11,13 @@ FROM debian:13
 # imagemagick is the chopshop-im filter bench's engine (scripts/im_filters.py):
 # it runs BEFORE the tracer, so the front half needs it, not the back half.
 # GIMP is deliberately NOT installed -- see the note below.
+#
+# pngquant and rembg are baked in deliberately: spec.print.tools.* makes every
+# optional transform OPT-IN, and an enabled step whose tool is absent is a hard
+# stop (prep_raster.py exits 3) rather than a silent skip. Baking them turns
+# "the spec asked for it" into "it runs", instead of a job that dies naming a
+# remedy. svgo is NOT baked: the svgo step is registered and version-tracked but
+# scripts/svgo_clean.py is not wired to the switch yet (svg#60, remaining work).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         inkscape \
         ghostscript \
@@ -20,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         imagemagick \
         colord-data \
         7zip \
+        pngquant \
         python3 \
         python3-venv \
         python3-pip \

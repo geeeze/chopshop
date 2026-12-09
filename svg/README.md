@@ -186,10 +186,10 @@ continues the same numbering.
 | Ghostscript (`gs`) | PDF colour separation in Layer B | **required** |
 | qpdf | PDF inspection in Layer B | **required** |
 | VTracer | raster → vector tracing (trace stage) | in `requirements.txt` |
-| pngquant | optional colour quantisation in prep | optional — skipped if absent |
-| rembg | optional background removal in prep | optional — skipped if absent |
-| realesrgan-ncnn-vulkan | optional higher-quality upscale in prep | optional — skipped if absent |
-| SVGO (Node.js) | optional SVG cleanup (see `scripts/svgo_print.yml`) | optional — needs a Node runtime |
+| pngquant | optional colour quantisation in prep; **baked into the image** | optional — opt in with `print.tools.quantize` |
+| rembg | optional background removal in prep | optional — opt in with `print.tools.background_removal` |
+| realesrgan-ncnn-vulkan | optional higher-quality upscale in prep | optional — opt in with `print.tools.upscale`; Pillow LANCZOS fallback |
+| SVGO (Node.js) | optional SVG cleanup (see `scripts/svgo_print.yml`) | optional — needs a Node runtime; the clean step is not wired to `print.tools.svgo` yet |
 
 Debian/Ubuntu one-liner for the required tools:
 
@@ -197,11 +197,33 @@ Debian/Ubuntu one-liner for the required tools:
 sudo apt-get install inkscape ghostscript qpdf poppler-utils potrace
 ```
 
-### Optional tools (install only if you want that prep step)
+### Optional tools (opt in per job with `spec.print.tools.*`)
 
-Each of these is *skippable* — if absent, the step logs a warning and is
-recorded in the sidecar, and the pipeline still runs. Install commands verified
-against the current releases:
+Every optional raster-prep transform is **OFF unless the spec turns it on**.
+Presence of a binary is NOT a request to use it: pngquant is baked into the
+container image, so "is it installed?" stopped being a usable signal, and an
+unset key must never transform artwork.
+
+```json
+"print": { "tools": { "background_removal": true, "upscale": true, "quantize": true } }
+```
+
+| key | tool | default | notes |
+|---|---|---|---|
+| `background_removal` | rembg (CLI or Python module) | `false` | knocks the background out before tracing. |
+| `upscale` | realesrgan-ncnn-vulkan | `false` | upscales to `spec.dimensions` at `print.dpi`. Declared fallback: Pillow LANCZOS, so this step is never "missing" — the sidecar records `preferred_tool_present`. |
+| `quantize` | pngquant | `false` | reduces to `print.prep_colors` before tracing. No fallback: requesting it without the binary is a hard stop. |
+| `svgo` | svgo | `false` | stage-3 byte cleanup of a traced SVG (`scripts/svgo_print.yml`). Registered and version-tracked; the clean step itself is not wired to the switch yet. |
+
+A step that is switched ON and has no tool behind it **stops the run**: exit
+code 3, a sidecar recording `step`/`tool`/`reason`/`remedy`, and the source
+file untouched. The pipeline never quietly substitutes a different transform
+for one that was asked for. Unknown step keys and non-boolean values are
+reported as `tools.problems` warnings, never fatal; `auto` is deliberately not
+accepted (it used to mean "use it if it is on PATH", which made the artwork
+depend on how a host happened to be provisioned).
+
+Install commands verified against the current releases:
 
 ```bash
 # colour quantisation in prep (--fix), to spec.print.prep_colors
@@ -218,10 +240,13 @@ sudo apt-get install pngquant              # Debian/Ubuntu
 #   (the "realesrgan-ncnn-vulkan" asset) and put it on your PATH
 ```
 
-Everything optional degrades gracefully: if a tool is missing, that step is
-skipped, a warning is logged, and the skip is recorded in the JSON sidecar —
+Everything optional degrades gracefully **when it is off or has a declared
+fallback**: the step is skipped, and the skip is recorded in the JSON sidecar —
 the pipeline still produces candidates and metrics. The one hard requirement on
-the trace stage is a tracer (VTracer, via `requirements.txt`).
+the trace stage is a tracer (VTracer, via `requirements.txt`). The per-step
+state, including the required tools and Python distributions a container
+cannot run without, is reported by `front_common.tool_plan()` — one source of
+truth for `prep_raster.py`, `scripts/tool_status.py` and the runner's `/health`.
 
 ---
 
@@ -285,8 +310,9 @@ The render-preflight tolerances and the trace-stage prep/trace defaults.
 | `substrate` | hex \| palette name | *unset* | The **fabric** colour: this palette entry is the garment, not a screen, so nothing is laid down for it. Kept transparent by the pitch/inverse stage, excluded from the manifest's `screens` list, and reported as `substrate.is_fabric`. |
 | `substrate_index` | int | *unset* | Index into `palette`, as an alternative to naming the colour. |
 | `require_embedded_fonts` | bool | `false` | Font substitution is advisory unless this is set. |
-| `assume_opaque_bg` | bool | `false` | *Trace stage* — skip background removal in prep. |
-| `prep_colors` | int \| null | `16` | *Trace stage* — pngquant colour budget in prep; `null` disables quantisation. |
+| `assume_opaque_bg` | bool | `false` | *Trace stage* — skip background removal in prep. Only consulted when `print.tools.background_removal` is on. |
+| `prep_colors` | int \| null | `16` | *Trace stage* — pngquant colour budget in prep; `null` disables quantisation. Only consulted when `print.tools.quantize` is on. |
+| `tools` | object | *(absent)* | *Trace stage* — the optional-transform switches. Every key is OFF by default, and an unset key never transforms artwork. Sub-keys: `background_removal`, `upscale`, `quantize`, `svgo` (all booleans). A step switched ON with no tool behind it stops the run with exit code 3 and a sidecar naming the remedy; unknown keys and non-boolean values are reported as `tools.problems`, never fatal. See "Optional tools" above. |
 | `background_hex` | string | `"#ffffff"` | *Trace stage* — colour to flatten alpha onto before tracing. |
 | `sweep_max_candidates` | int | `12` | *Trace stage* — cap on the number of traced candidates. |
 | `prep_expand` | object | *(absent)* | *Trace stage* — run the expanded prep benches, at the two points they belong. Absent (or an empty block) runs nothing. Sub-keys: `filters` (`presets`, `contact_sheet`, `keep_alpha`, `spec`) and `tune` (`presets`, `max_cells`, `contact_sheet`, `with_node_reduce`, `filter_speckle`, `hierarchical`) run after prep; `node_reduce` (`max_nodes`, `tolerance`, `tolerance_cap`, `verify`) runs after the sweep and writes a reduced **copy** of every over-gate candidate as a fresh `candidate_NN.svg`. `max_nodes` left out falls back to `geometry.max_nodes_per_path`, so the bench and the gate cannot disagree. All of it is measurement, and it never picks a candidate. |

@@ -166,8 +166,9 @@ All under `print`, all optional:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `assume_opaque_bg` | `false` | Skip background removal; assume the raster has no transparent background. |
-| `prep_colors` | `16` | pngquant colour budget; `null` disables quantisation. |
+| `tools` | *(absent)* | The optional-transform switches, **all OFF by default**. `background_removal`, `upscale`, `quantize`, `svgo`. An unset key never transforms artwork — pngquant is baked into the image, so presence is not consent. |
+| `assume_opaque_bg` | `false` | Skip background removal; assume the raster has no transparent background. Only consulted when `tools.background_removal` is on. |
+| `prep_colors` | `16` | pngquant colour budget; `null` disables quantisation. Only consulted when `tools.quantize` is on. |
 | `background_hex` | `"#ffffff"` | Colour to flatten any alpha channel onto before tracing. |
 | `sweep_max_candidates` | `12` | Cap on the number of traced candidates. |
 | `pitch_shift` | `false` | Turn the palette into a *transform* instead of a gate: trace the source as three variants — `source`, `inverse` (RGB-inverted twin), `pitch` (recoloured onto `spec.palette`) — and retire the `use_palette` sweep axis. |
@@ -300,5 +301,10 @@ wired-vs-seam matrix: `../README.md` → "Candidate triage + learning stack".
   the whole image, so a background shows up as a near-background fill and can
   push the declared/rendered colour count up. The `bw` preset and the
   background-removal + flatten steps exist to counter this.
-- **`prep_colors`/`rembg`/`realesrgan` are best-effort.** Missing binaries are
-  skipped and recorded; the pipeline still produces candidates and metrics.
+- **The optional transforms are OPT-IN and an enabled-but-missing tool is a hard
+  stop.** `spec.print.tools.*` defaults every step OFF; `upscale` declares a
+  Pillow LANCZOS fallback, so it always runs when asked for. `quantize` and
+  `background_removal` have no fallback: requested and absent, `prep_raster.py`
+  exits 3 with a sidecar naming the remedy and leaves the source untouched. A
+  spec typo (`auto`, an unknown step) is reported as `tools.problems`, never
+  fatal. The runner never passes `--fix`, so a studio-driven trace is unaffected.
