@@ -45,7 +45,7 @@ module RunnerClient
   #
   # A path that is NOT under our upload root is passed through UNCHANGED rather
   # than reduced to its basename. Reducing would be guesswork: a foreign
-  # /mnt/scratch/upload_x.png would silently become upload_x.png and could
+  # path outside the upload root would silently become its basename and could
   # resolve to a DIFFERENT file in the mount. Unchanged, the runner resolves it
   # against its roots or refuses it by name.
   def runner_input_path(path)

@@ -168,7 +168,7 @@ class RunnerContractTest < ActiveSupport::TestCase
     # The foreign-path case matters: reducing it to a basename would be guesswork
     # that could silently hand the pipeline a DIFFERENT file.
     [
-      "/mnt/scratch/upload_abc123.png",
+      "/foreign/upload_abc123.png",
       "/etc/passwd",
       "/#{"data"}/uploads/upload_abc123.png"
     ].each do |foreign|
@@ -186,9 +186,9 @@ class RunnerContractTest < ActiveSupport::TestCase
     normalized = RunnerClient.normalize_input_path(body)
     assert_equal "upload_abc123.png", normalized[:input_path],
       "the one place every runner call goes through rewrites the field"
-    assert_equal "/mnt/scratch/x.png",
-                 RunnerClient.normalize_input_path({ input_path: "/mnt/scratch/x.png" })[:input_path],
-      "a foreign path is left alone"
+    assert_equal "/foreign/x.png",
+               RunnerClient.normalize_input_path({ input_path: "/foreign/x.png" })[:input_path],
+    "a foreign path is left alone"
     # A body with no input_path (cancel, validation, jev) is untouched, key set
     # unchanged -- so this cannot break the endpoints that carry no path.
     plain = { "confidence_floor" => 0.5 }

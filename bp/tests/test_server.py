@@ -490,22 +490,22 @@ class PortBindingTest(unittest.TestCase):
 
     def test_the_legacy_plot_names_are_still_read(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ[config.LEGACY_BIND_ENV] = "10.0.0.5"
+            os.environ[config.LEGACY_BIND_ENV] = "198.51.100.5"
             os.environ[config.LEGACY_PORT_ENV] = "9911"
             os.environ[config.LEGACY_TOKEN_ENV] = "old-secret"
-            self.assertEqual(config.bind(), "10.0.0.5")
+            self.assertEqual(config.bind(), "198.51.100.5")
             self.assertEqual(config.port(), 9911)
             self.assertEqual(config.token(), "old-secret")
 
     def test_the_bp_names_win_over_the_legacy_ones(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ[config.BIND_ENV] = "10.0.0.9"
+            os.environ[config.BIND_ENV] = "198.51.100.9"
             os.environ[config.PORT_ENV] = "9922"
             os.environ[config.TOKEN_ENV] = "new-secret"
-            os.environ[config.LEGACY_BIND_ENV] = "10.0.0.5"
+            os.environ[config.LEGACY_BIND_ENV] = "198.51.100.5"
             os.environ[config.LEGACY_PORT_ENV] = "9911"
             os.environ[config.LEGACY_TOKEN_ENV] = "old-secret"
-            self.assertEqual(config.bind(), "10.0.0.9")
+            self.assertEqual(config.bind(), "198.51.100.9")
             self.assertEqual(config.port(), 9922)
             self.assertEqual(config.token(), "new-secret")
 

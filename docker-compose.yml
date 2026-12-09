@@ -21,7 +21,7 @@
 # --------------------------------------------------
 # Before this file the studio reached its sidecars through HOST addresses:
 # 127.0.0.1:8796, and after the studio was containerised on 2026-10-10, the
-# docker bridge address 172.21.0.1:8796 — because a container has no route to
+# docker bridge gateway address — because a container has no route to
 # the host's loopback, so each sidecar had to be re-published on the bridge as
 # well as on loopback, one line per service, forever.  The sidecars now share a
 # network with the studio, so every caller says `http://bp:8796` and the

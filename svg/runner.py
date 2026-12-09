@@ -38,7 +38,7 @@ def upload_roots(value: str) -> tuple[Path, ...]:
     A LIST, not one path, because the path that arrives here is the path the
     CALLER can see, and a caller's view changes without this repo's knowledge.
     The studio used to run natively on the host, so it sent
-    `/home/<user>/chopshop-studio/storage/uploads/upload_x.png`; it now runs in
+    a host path under the home directory; it now runs in
     a container, so it sends `/app/storage/uploads/upload_x.png`. Both name the
     same file on the same mount, and job rows written before the cutover still
     carry the earlier form — retrying one has to work, so both roots resolve.
