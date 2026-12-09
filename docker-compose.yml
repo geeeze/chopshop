@@ -195,7 +195,7 @@ services:
       - "127.0.0.1:8790:8790"
     environment:
       MOCK_PORT: "8790"
-      MOCK_ROOT: /tmp/chopshop-mock
+      MOCK_ROOT: "${MOCK_ROOT:-/tmp/chopshop-mock}"
       # Loopback-bound inside a container is unreachable: docker publishes to
       # eth0, so a 127.0.0.1 listener accepts and resets the forwarded
       # connection.  Bind all interfaces in here; the publish above is what

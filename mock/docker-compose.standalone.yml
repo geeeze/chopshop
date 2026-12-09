@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:8790:8790"
     environment:
       MOCK_PORT: "8790"
-      MOCK_ROOT: /tmp/chopshop-mock
+      MOCK_ROOT: "${MOCK_ROOT:-/tmp/chopshop-mock}"
       # The runner binds 127.0.0.1 by default, which is correct on a host but
       # unreachable in a container: docker publishes to the container's eth0, so
       # a loopback-bound listener never sees the forwarded traffic (it accepts the
