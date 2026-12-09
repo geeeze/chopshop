@@ -6,14 +6,16 @@ identifiable in the job list (the operator rule: a test run's rows must say what
 set they belong to). The run id is stamped once, before the first submit.
 
 HOST-SPECIFIC (this box): base `http://127.0.0.1:3001`, the live studio; passwords
-from `~/.chopshop-studio.env` (CHOPSHOP_PASSWORD for `<operator-handle>`) and `~/.hermes/.env`
-(CHOPSHOP_TEST_ACCOUNT_SECRET / CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET). Nothing is printed but states
+from the studio env file (`~/.chopshop-studio.env`, or `$CHOPSHOP_STUDIO_ENV`) and the
+Hermes env file (`~/.hermes/.env`, or `$CHOPSHOP_HERMES_ENV`). Nothing is printed but states
 and sizes.
 
 NEVER RESET `<test-handle>`'s PASSWORD. It is the operator's own second account and its
-password lives in `~/.hermes/.env`; a "reset it to a temp file first" step burns the
-credential the operator set (done three times in one day, each time silently) and is
-the whole reason this script reads the .env value instead. `E2E_PW_FILE`, when set,
+password lives in the Hermes env file; a "reset it to a temp file first" step burns the
+credential the operator set (done three times in one day, each time silently) and is the
+whole reason this script reads the .env value instead. `E2E_PW_FILE`, when set,
+OVERRIDES the .env value for a caller who deliberately made a throwaway — it is never the
+source of truth. `E2E_PW_FILE`, when set,
 OVERRIDES the .env value for a caller who deliberately made a throwaway — it is never
 the source of truth.
 
@@ -21,8 +23,10 @@ Every account gets its own cookie jar — the password IS the identity, so two
 accounts must never share a session. Isolation is asserted, not assumed: each
 account's jobs index must show NONE of another account's job ids.
 
-Passwords: `<operator-handle>` from ~/.chopshop-studio.env (CHOPSHOP_PASSWORD), `<test-handle>` from
-CHOPSHOP_TEST_ACCOUNT_SECRET in ~/.hermes/.env (the operator's own account — never reset
+Passwords: `<operator-handle>` from the studio env file ($CHOPSHOP_STUDIO_ENV,
+default ~/.chopshop-studio.env) (CHOPSHOP_PASSWORD), `<test-handle>` from
+the Hermes env file ($CHOPSHOP_HERMES_ENV, default ~/.hermes/.env)
+(CHOPSHOP_TEST_ACCOUNT_SECRET / CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET). Nothing is printed but states
 it), `<disposable-handle>` from CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET (the disposable smoke account). An
 `E2E_PW_FILE` overrides `<test-handle>` for a throwaway account only. Nothing is printed but
 states and sizes.
@@ -178,25 +182,28 @@ PASSWORDS = {}
 
 
 def load_passwords():
-    for line in open(os.path.expanduser("~/.chopshop-studio.env")):
+    studio_env = os.environ.get("CHOPSHOP_STUDIO_ENV", os.path.expanduser("~/.chopshop-studio.env"))
+    hermes_env = os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env"))
+    for line in open(studio_env):
         m = re.match(r'\s*(?:export\s+)?CHOPSHOP_PASSWORD\s*=\s*(.*)$', line)
         if m:
             PASSWORDS["<operator-handle>"] = m.group(1).strip().strip('"').strip("'")
     for key, handle in (("CHOPSHOP_TEST_ACCOUNT_SECRET", "<test-handle>"), ("CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET", "<disposable-handle>")):
-        for line in open(os.path.expanduser("~/.hermes/.env")):
+        for line in open(hermes_env):
             m = re.match(r'\s*(?:export\s+)?' + key + r'\s*=\s*(.*)$', line)
             if m:
                 PASSWORDS[handle] = m.group(1).strip().strip('"').strip("'")
     # E2E_PW_FILE is an explicit override for a throwaway account, never a requirement:
-    # `<test-handle>` is the OPERATOR's account and its password is the one in ~/.hermes/.env.
+    # `<test-handle>` is the OPERATOR's account and its password is the one in the
+    # Hermes env file.
     path = os.environ.get("E2E_PW_FILE")
     if path and os.path.exists(path):
         PASSWORDS["<test-handle>"] = open(path).read().strip()
     else:
-        # The operator's OWN account: take its credential from ~/.hermes/.env and
-        # never reset it (a reset destroys the value the operator set, and the
-        # driver scripts — including this one — read it from there).
-        for line in open(os.path.expanduser("~/.hermes/.env")):
+        # The operator's OWN account: take its credential from the Hermes env
+        # file and never reset it (a reset destroys the value the operator set, and
+        # the driver scripts — including this one — read it from there).
+        for line in open(hermes_env):
             m = re.match(r'\s*(?:export\s+)?CHOPSHOP_TEST_ACCOUNT_SECRET\s*=\s*(.*)$', line)
             if m:
                 PASSWORDS["<test-handle>"] = m.group(1).strip().strip('"').strip("'")

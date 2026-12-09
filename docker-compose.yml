@@ -90,7 +90,7 @@ services:
       JEV_ENDPOINT: http://gateway:8799/v1/systemone
       # Read-model paths, INSIDE the container.  The graph draws only records
       # that still hold a file, so it has to see the runner's job store.
-      RUNNER_JOBS_DIR: /srv/runner-jobs
+      RUNNER_JOBS_DIR: "${RUNNER_JOBS_DIR:-/srv/runner-jobs}"
     volumes:
       - "${STUDIO_STORAGE_DIR:-./data/studio-storage}:/app/storage"
       - "${STUDIO_LOG_DIR:-./data/studio-log}:/app/log"
