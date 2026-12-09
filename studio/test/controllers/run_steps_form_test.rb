@@ -116,4 +116,73 @@ class RunStepsFormTest < ActionDispatch::IntegrationTest
       assert_match(/one job/i, hint, "and that the list is one job, not several")
     end
   end
+
+  # --- the hand-off preflight (#47) ---------------------------------------
+  #
+  # The form shows each hand-off live and refuses an impossible one BEFORE
+  # submit. What is asserted here is the MARKUP and the DATA the script reads:
+  # the verdicts themselves are pinned in test/models/handoff_preflight_test.rb
+  # (and that file asserts the preflight agrees with the model step for step).
+  test "the hand-off facts are rendered once, from the model's own tables" do
+    with_every_kind do
+      doc = form
+      block = doc.at_css("#handoffFacts")
+      refute_nil block, "the preflight's facts must be on the page"
+      facts = JSON.parse(block.text)
+
+      assert_equal Job::STEP_INPUTS, facts["stepInputs"]
+      # JSON keys are strings; compare against the deep-stringified model table.
+      assert_equal Job::STEP_FILE_RULES.deep_stringify_keys, facts["stepFileRules"]
+      assert_equal Job::COMPOSE_STEP_RULES.deep_stringify_keys, facts["composeStepRules"]
+      assert_equal Job::RASTER_INPUT_EXTENSIONS, facts["rasterExtensions"]
+      assert_equal Job::STEP_OPS, facts["stepOps"]
+      # one entry per runner the form offers, each with its kind
+      assert_equal Job.form_runners.map { |l| { "label" => l, "kind" => Job.runner_kind(l) } },
+                   facts["runners"]
+    end
+  end
+
+  test "the readout slot exists, is announced politely, and starts empty" do
+    with_runners do
+      doc = form
+      readout = doc.at_css("#seqHandoff")
+      refute_nil readout, "the live hand-off readout must be on the page"
+      assert_equal "polite", readout["aria-live"], "it updates without stealing focus"
+      assert_equal "", readout.text.strip, "an empty list has nothing to report"
+    end
+  end
+
+  test "the submit gate calls the preflight" do
+    with_runners do
+      doc = form
+      script = doc.css("script").map(&:text).join("\n")
+      assert_match(/function handoffProblem/, script, "the preflight itself is defined")
+      assert_match(/var refusal = handoffProblem\(\)/, script,
+                   "the refusal is the gate's returned reason")
+    end
+  end
+
+  private
+
+  def with_every_kind
+    saved = {}
+    ENV.keys.grep(/\ACHOPSHOP_RUNNER_/).each { |k| saved[k] = ENV.delete(k) }
+    EXTRA_RUNNER_ENV.each { |k| saved[k] = ENV.delete(k) }
+    begin
+      ENV["CHOPSHOP_RUNNER_PIPELINE_URL"] = "http://pipeline.invalid:8791"
+      ENV["CHOPSHOP_RUNNER_FLUXBOX_URL"] = "http://flux.invalid:8795"
+      ENV["CHOPSHOP_RUNNER_DOCS_URL"] = "http://docs.invalid:8796"
+      ENV["CHOPSHOP_RUNNER_BP_URL"] = "http://bp.invalid:8796"
+      ENV["CHOPSHOP_RUNNER_FLUXBOX_KIND"] = "flux"
+      ENV["CHOPSHOP_RUNNER_DOCS_KIND"] = "plot"
+      ENV["CHOPSHOP_RUNNER_BP_KIND"] = "blender"
+      Job.reset_runners_cache!
+      yield
+    ensure
+      ENV.keys.grep(/\ACHOPSHOP_RUNNER_/).each { |k| ENV.delete(k) }
+      EXTRA_RUNNER_ENV.each { |k| ENV.delete(k) }
+      saved.each { |k, v| ENV[k] = v }
+      Job.reset_runners_cache!
+    end
+  end
 end

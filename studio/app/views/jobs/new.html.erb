@@ -366,6 +366,23 @@
         under Source kind. Moved, measured: 693 against 1019. Nothing reads it
         by position — it is addressed by #stepsCard, and it is inside the form
         either way. %>
+    <%# THE HAND-OFF PREFLIGHT (#47), as DATA, rendered once per page.
+        The form shows each step's hand-off live and refuses an impossible one
+        BEFORE submit, with the same reason the server would give. The rules are
+        the model's own (Job::HandoffPreflight reads the same table
+        validate_step_handoff refuses by); this block is the per-kind facts the
+        browser cannot derive — what each kind accepts, what it produces, and
+        the raster extension list — so the preflight is a lookup, not a second
+        copy of the rules. %>
+    <script type="application/json" id="handoffFacts"><%= raw({
+      stepInputs: Job::STEP_INPUTS,
+      stepFileRules: Job::STEP_FILE_RULES,
+      composeStepRules: Job::COMPOSE_STEP_RULES,
+      rasterExtensions: Job::RASTER_INPUT_EXTENSIONS,
+      runners: Job.form_runners.map { |label| { label: label, kind: Job.runner_kind(label) } },
+      stepOps: Job::STEP_OPS
+    }.to_json) %></script>
+
     <div id="stepsCard">
       <div class="card-head">
         <h3>Sequence</h3>
@@ -386,6 +403,11 @@
           <button type="button" class="btn btn-sm btn-secondary" id="addStepBtn">＋ Add step</button>
         </div>
         <div class="hint" id="seqSummary"></div>
+        <%# The live hand-off readout (#47): one line per step naming what it
+            takes and what the step before it leaves, and the FIRST impossible
+            hand-off with its reason. Empty when the list is fine, so the line
+            costs nothing on a chain that works. %>
+        <div id="seqHandoff" class="seq-handoff" role="status" aria-live="polite"></div>
       </div>
 
       <div id="help-steps" hidden>
@@ -2447,6 +2469,183 @@
     el.style.color = '';
   }
 
+  // ===================== the hand-off preflight (#47) =====================
+  //
+  // The server refuses a chain whose hand-off cannot be worked out, at submit
+  // time. This is the same rule, evaluated here, so the operator reads the
+  // refusal beside the list that caused it rather than in a banner after
+  // pressing Run Job. The RULES are the model's (Job::HandoffPreflight reads
+  // the same table); what this adds is the rendering and the live readout.
+  //
+  // `facts` is the server-rendered block above. A missing or unparseable block
+  // degrades to "no preflight" rather than refusing the job: the model's
+  // validation is still the authority, so a page whose facts failed to render
+  // must not become a second, stricter gate.
+  var handoffFacts = (function () {
+    var el = document.getElementById('handoffFacts');
+    if (!el) return null;
+    try { return JSON.parse(el.textContent); } catch (e) { return null; }
+  })();
+
+  function kindOfLabel(label) {
+    if (!handoffFacts) return 'svg';
+    var hit = (handoffFacts.runners || []).filter(function (r) { return r.label === label; })[0];
+    return (hit && hit.kind) || 'svg';
+  }
+
+  function stepRules(step) {
+    var compose = (step.op || '').toLowerCase() === 'compose' &&
+      handoffFacts && (handoffFacts.stepOps || []).indexOf('compose') !== -1;
+    if (compose) return handoffFacts.composeStepRules;
+    var kind = kindOfLabel(step.runner);
+    var rules = handoffFacts && handoffFacts.stepFileRules && handoffFacts.stepFileRules[kind];
+    return rules || { needs: false, accepts: [], produces: null };
+  }
+
+  // What a step leaves behind. `bp`'s output depends on its own op (the five
+  // drawing operations leave an SVG, `blender` leaves a PNG), and a COMPOSE
+  // step carries the compose rules' own `.svg` -- both are the model's
+  // `produced_extension` answers, mirrored so the readout cannot state a
+  // hand-off the validator would refuse.
+  function producedExtension(step) {
+    if (!step) return null;
+    if ((step.op || '').toLowerCase() === 'compose') return handoffFacts.composeStepRules.produces;
+    var rules = stepRules(step);
+    if (rules.produces) return rules.produces;
+    var kind = kindOfLabel(step.runner);
+    if (kind === 'bp') {
+      var block = step.bp || {};
+      return (block.op || '').toLowerCase() === 'blender' ? '.png' : '.svg';
+    }
+    return null;
+  }
+
+  function takesPrevious(step, previous) {
+    var declared = (step.input || '').trim().toLowerCase();
+    var rules = stepRules(step);
+    if (declared === 'previous') return true;
+    if (declared) return false;
+    return !!(rules.needs && previous && produces(previous, rules.accepts));
+  }
+
+  function produces(step, accepts) {
+    var ext = producedExtension(step);
+    return !!(ext && accepts.indexOf(ext) !== -1);
+  }
+
+  function rasterExtensions() {
+    return (handoffFacts && handoffFacts.rasterExtensions) || ['.png', '.jpg', '.jpeg'];
+  }
+
+  function extname(path) {
+    var m = /(\.[A-Za-z0-9]+)$/.exec(path || '');
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  function traceRefusal(path) {
+    var ext = extname(path) || 'not a file type the trace stage reads';
+    return 'a TRACE job\'s source must be a ' + rasterExtensions().join(' / ') +
+      ' \u2014 this one is ' + ext + '. The trace stage preps a raster and cannot open an SVG: ' +
+      'render the drawing to PNG first (a bp blender step does), or flatten the composite ' +
+      'as pixels rather than as vectors.';
+  }
+
+  // The verdict for ONE step, or null when the hand-off works out. The wording
+  // matches the model's `HandoffPreflight` so the two cannot disagree about
+  // what is wrong, only about when it is said.
+  function handoffRefusal(step, number, previous) {
+    if (!handoffFacts) return null;
+    var kind = kindOfLabel(step.runner);
+    var rules = stepRules(step);
+    var declared = (step.input || '').trim().toLowerCase();
+    var jobArtwork = (document.getElementById('inputPathField') || {}).value || '';
+
+    if (declared && (handoffFacts.stepInputs || []).indexOf(declared) === -1) return null;
+
+    if (!takesPrevious(step, previous)) {
+      if (kind === 'svg' && (step.op || '').toLowerCase() !== 'compose') {
+        if (previous && producedExtension(previous)) {
+          return 'step ' + number + ': a SVG step traces a RASTER, and step ' + (number - 1) +
+            ' produces ' + producedExtension(previous) + '. Add a step that renders the ' +
+            'drawing to PNG first (bp\'s blender operation does), or run the trace as its ' +
+            'own job against a rendered file.';
+        }
+        if (jobArtwork && rasterExtensions().indexOf(extname(jobArtwork)) === -1) {
+          return 'step ' + number + ': ' + traceRefusal(jobArtwork);
+        }
+        if (!jobArtwork) {
+          return 'step ' + number + ': a SVG step needs an artwork source, and this job has ' +
+            'none (no artwork, and no earlier step that produces one)';
+        }
+      }
+      return null;
+    }
+
+    if (!previous) {
+      return 'step ' + number + ': there is no step before it to hand a file from';
+    }
+    if (!rules.accepts.length) {
+      return 'step ' + number + ': a ' + kind.toUpperCase() + ' step takes a document, not ' +
+        'a file \u2014 the ' + kind + ' operation has no file input, so step ' + (number - 1) +
+        '\'s output cannot be handed to it';
+    }
+    if (produces(previous, rules.accepts)) return null;
+
+    var remedy = (kind === 'svg' && producedExtension(previous) === '.svg')
+      ? ' \u2014 the trace stage preps a raster and cannot read an SVG, so render it to PNG ' +
+        'first (a bp blender step does) or trace a rendered file as its own job'
+      : '';
+    return 'step ' + number + ': a ' + kind.toUpperCase() + ' step takes ' +
+      rules.accepts.join(' / ') + ' from step ' + (number - 1) + ', which produces ' +
+      (producedExtension(previous) || 'nothing') + remedy;
+  }
+
+  // The FIRST impossible hand-off in the current list, or null. This is what
+  // the submit gate reads, so it is the one function that must agree with the
+  // model: same rule, same wording, same step numbering.
+  function handoffProblem() {
+    var all = readSteps();
+    if (!all.ok) return null; // a parse error is reported by its own message
+    var previous = null;
+    for (var i = 0; i < all.value.length; i++) {
+      var refusal = handoffRefusal(all.value[i], i + 1, previous);
+      if (refusal) return refusal;
+      previous = all.value[i];
+    }
+    return null;
+  }
+
+  // The live readout: one line per step naming what it takes and what the step
+  // before it leaves, then the first refusal in the reason's own words.
+  function renderHandoff() {
+    var el = document.getElementById('seqHandoff');
+    if (!el) return;
+    if (!seqOn()) { el.textContent = ''; el.style.color = ''; return; }
+    var all = readSteps();
+    if (!all.ok) { el.textContent = ''; return; }
+    var lines = [];
+    var previous = null;
+    for (var i = 0; i < all.value.length; i++) {
+      var step = all.value[i];
+      var number = i + 1;
+      var kind = kindOfLabel(step.runner);
+      var takes = (step.input || '').trim() || (takesPrevious(step, previous) ? 'previous' : 'job');
+      var leaves = producedExtension(previous) || 'nothing';
+      lines.push({
+        text: 'step ' + number + ' ' + kind + ' \u2190 ' + takes +
+              ' (' + (takes === 'previous' ? leaves : 'this job\'s artwork') + ')',
+        refusal: handoffRefusal(step, number, previous)
+      });
+      previous = step;
+    }
+    if (!lines.length) { el.textContent = ''; el.style.color = ''; return; }
+    var bad = null;
+    for (var j = 0; j < lines.length; j++) { if (lines[j].refusal) { bad = lines[j]; break; } }
+    el.textContent = lines.map(function (l) { return l.text; }).join('  \u00b7  ') +
+      (bad ? '  \u2014  ' + bad.refusal : '');
+    el.style.color = bad ? 'var(--danger)' : '';
+  }
+
   // Hydrated from the spec on load, like every other panel: a hand-written or
   // restored contract is the authority and the rows are a view of it.
   function hydrateSeq() {
@@ -2510,6 +2709,7 @@
         if (seqOnBox) { seqOnBox.checked = false; seqBody.hidden = true; }
         clearStepRows();
         renderSeqSummary();
+    renderHandoff();
         return false;
       }
       // Back into the textarea first: hydrateSeq reads the CONTRACT, not this
@@ -2523,6 +2723,7 @@
     clearStepRows();
     if (hasSteps) hydrateSeq();
     renderSeqSummary();
+    renderHandoff();
     return true;
   }
 
@@ -2678,6 +2879,7 @@
     renderBlenderSummary();
     renderBpSummary();
     renderSeqSummary();
+    renderHandoff();
   }
 
   // What the panel is currently set to produce, in one line, so the state of the
@@ -2839,6 +3041,10 @@
         if (!stepRows().length) return 'A sequence needs at least one step — add one, or untick it.';
         var all = readSteps();
         if (!all.ok) return all.error.charAt(0).toUpperCase() + all.error.slice(1) + '.';
+        // #47: an impossible hand-off is refused HERE, with the reason, rather
+        // than submitted and refused by the model after the run was started.
+        var refusal = handoffProblem();
+        if (refusal) return refusal.charAt(0).toUpperCase() + refusal.slice(1) + '.';
         return null;
       }
       if (currentKind() === 'flux') {
@@ -3569,6 +3775,7 @@
   renderBpSummary();
   hydrateSeq();
   renderSeqSummary();
+    renderHandoff();
 })();
 </script>
 

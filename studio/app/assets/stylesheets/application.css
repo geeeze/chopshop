@@ -2244,6 +2244,17 @@ main > .card + .grid-2 { margin-top: var(--space-md); }
 .step-btn:hover { background: var(--btn-plain-hover); border-color: var(--primary); }
 #stepsCard .card-head { align-items: baseline; }
 
+/* The hand-off readout (#47): one line per step naming what it takes and what
+   the step before it leaves, then the first impossible hand-off in the reason's
+   own words. A hint, not a card — it is commentary on the list above it. */
+.seq-handoff {
+  margin-top: var(--space-sm);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
 /* The contract is the right column and reads top to bottom at the same height
    as the form beside it. It is a <textarea> because it is a real form field,
    and it soft-wraps so a long array or a long string folds instead of forcing

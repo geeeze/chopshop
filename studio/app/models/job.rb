@@ -825,6 +825,226 @@ class Job < ActiveRecord::Base
     extension.present? && accepts.include?(extension)
   end
 
+  # --------------------------------------------------------------------------
+  # THE HAND-OFF PREFLIGHT, as DATA (#47).
+  #
+  # `validate_step_handoff` above is the AUTHORITY: it refuses a chain whose
+  # hand-off cannot be worked out, at submit time, after the operator has
+  # pressed Run Job. This is the same rule expressed as a per-step verdict the
+  # form can show WHILE the steps are being added -- "step 2 takes .svg from
+  # step 1, which produces .png" -- so the refusal is read beside the list that
+  # caused it rather than in an error banner after submitting.
+  #
+  # One source, two renderings. The per-step RULES (`file_rules_for`,
+  # `produced_extension`, `compose_step?`, `trace_source_refusal`) are the ones
+  # the validator already reads; what is added here is only the SHAPE (a
+  # machine-readable verdict per step) and the RESOLUTION of a step list to
+  # those rules. Nothing about the refusal itself is reimplemented, so a change
+  # to the hand-off table changes the preflight and the server in the same edit.
+  #
+  # Deliberately a CLASS method taking a plain list: the form posts steps as
+  # JSON, and a dry-check endpoint or an agent's own tooling can call the same
+  # verdict without constructing a Job.
+  module HandoffPreflight
+    # One verdict. `ok` is the whole answer; `detail` is the human sentence
+    # (empty when ok); `step` is 1-based so it matches the list's own numbering
+    # and the validator's messages.
+    Refusal = Struct.new(:step, :detail, keyword_init: true) do
+      def ok?
+        false
+      end
+
+      def as_json(*)
+        { "step" => step, "ok" => false, "detail" => detail }
+      end
+    end
+
+    Ok = Struct.new(:step, keyword_init: true) do
+      def ok?
+        true
+      end
+
+      def as_json(*)
+        { "step" => step, "ok" => true, "detail" => "" }
+      end
+    end
+
+    module_function
+
+    # The verdicts for a step list, in order. The FIRST refusal is what the form
+    # reports; the rest are still computed so a dry-check endpoint can name them
+    # all, and the form's own summary can count them.
+    def verdicts(steps, input_path: nil)
+      list = steps.is_a?(Array) ? steps : []
+      previous = nil
+      list.each_with_index.map do |raw, i|
+        step = normalise(raw)
+        number = i + 1
+        # The previous step is normalised here too: `verdict_for` compares it
+        # against the current one, and a symbol-keyed literal would read as a
+        # step with no runner.
+        previous = normalise(previous) if previous.present?
+        verdict = verdict_for(step, number, previous, input_path)
+        # Advance the chain only past a step that PASSED: a refused step has no
+        # hand-off to offer the next one, so the next step is judged against the
+        # last step that actually ran.
+        previous = step if verdict.ok?
+        verdict
+      end
+    end
+
+    def first_refusal(steps, input_path: nil)
+      verdicts(steps, input_path: input_path).find { |v| !v.ok? }
+    end
+
+    # The verdict for ONE step against the step before it. Mirrors
+    # `validate_step_handoff` line for line: the same three situations, the same
+    # remedy wording, the same "document runner takes no file" refusal.
+    def verdict_for(step, number, previous, input_path = nil)
+      kind = Job.runner_kind(step["runner"])
+      rules = Job.file_rules_for(step)
+      declared = step["input"].to_s.strip.downcase
+      # The PREVIOUS step's kind, resolved once: every extension test below is
+      # about what the step before left behind, and reading it with THIS step's
+      # kind turns a flux step's .png into an svg step's .svg.
+      previous_kind = previous.present? ? Job.runner_kind(normalise(previous)["runner"]) : nil
+
+      return Ok.new(step: number) if declared.present? && !STEP_INPUTS.include?(declared)
+
+      handed = takes_previous?(step, kind, previous)
+
+      unless handed
+        if kind == "svg" && !Job.compose_step?(step)
+          if previous.present? && step_produced_extension(previous, previous_kind).present?
+            return Refusal.new(
+              step: number,
+              detail: "step #{number}: a SVG step traces a RASTER, and step #{number - 1} " \
+                      "produces #{step_produced_extension(previous, previous_kind)}. Add a step that " \
+                      "renders the drawing to PNG first (bp's blender operation does), or run the " \
+                      "trace as its own job against a rendered file."
+            )
+          elsif input_path.to_s.strip.present? && !Job.raster_source?(input_path)
+            return Refusal.new(step: number, detail: "step #{number}: #{Job.trace_source_refusal(input_path)}")
+          elsif input_path.to_s.strip.blank?
+            return Refusal.new(
+              step: number,
+              detail: "step #{number}: a SVG step needs an artwork source, and this job has none " \
+                      "(no artwork, and no earlier step that produces one)"
+            )
+          end
+        end
+        return Ok.new(step: number)
+      end
+
+      return Refusal.new(step: number,
+                         detail: "step #{number}: there is no step before it to hand a file from") if previous.blank?
+
+      if rules[:accepts].empty?
+        return Refusal.new(
+          step: number,
+          detail: "step #{number}: a #{kind.upcase} step takes a document, not a file — the #{kind} " \
+                  "operation has no file input, so step #{number - 1}'s output cannot be handed to it"
+        )
+      end
+      return Ok.new(step: number) if produces?(previous, rules[:accepts], previous_kind)
+
+      remedy = if kind == "svg" && step_produced_extension(previous, previous_kind) == ".svg"
+                 " — the trace stage preps a raster and cannot read an SVG, so render it to " \
+                 "PNG first (a bp blender step does) or trace a rendered file as its own job"
+               else
+                 ""
+               end
+      Refusal.new(
+        step: number,
+        detail: "step #{number}: a #{kind.upcase} step takes " \
+                "#{rules[:accepts].join(' / ')} from step #{number - 1}, which produces " \
+                "#{step_produced_extension(previous, previous_kind).presence || 'nothing'}#{remedy}"
+      )
+    end
+
+    # The live hand-off READOUT for the list: one entry per step naming the
+    # runner, the input it will take, and what the step before it leaves. This is
+    # the "show each hand-off live as steps are added" half of #47, and it is
+    # derived from the same table so it cannot state a hand-off the validator
+    # would refuse.
+    def readout(steps)
+      list = steps.is_a?(Array) ? steps : []
+      previous = nil
+      list.each_with_index.map do |raw, i|
+        step = normalise(raw)
+        kind = Job.runner_kind(step["runner"])
+        rules = Job.file_rules_for(step)
+        declared = step["input"].to_s.strip.downcase
+        entry = {
+          "step" => i + 1,
+          "runner" => step["runner"].to_s,
+          "kind" => kind,
+          "operation" => step_operation(step),
+          "input" => declared,
+          "from_previous" => takes_previous?(step, kind, previous),
+          "takes" => rules[:accepts],
+          "produces" => step_produced_extension(step, kind),
+          # The PREVIOUS step's extension, from ITS kind -- not this one's.
+          "previous_produces" => previous.present? ? step_produced_extension(previous, Job.runner_kind(normalise(previous)["runner"])) : nil
+        }
+        previous = step
+        entry
+      end
+    end
+
+    def takes_previous?(step, kind, previous)
+      declared = step["input"].to_s.strip.downcase
+      rules = Job.file_rules_for(step.merge("runner" => step["runner"] || kind))
+      return true if declared == "previous"
+      return false if declared.present?
+      return false unless rules[:needs] && previous.present?
+
+      # The PREVIOUS step's kind, not this one's: the extension being tested is
+      # the one the step before left behind. Normalised for the same reason the
+      # current step is -- a symbol-keyed literal would read as no runner at all.
+      previous = normalise(previous)
+      previous_kind = Job.runner_kind(previous["runner"])
+      produces?(previous, rules[:accepts], previous_kind)
+    end
+
+    def produces?(previous, accepts, kind = nil)
+      extension = step_produced_extension(previous, kind)
+      extension.present? && accepts.include?(extension)
+    end
+
+    # `produced_extension` and `step_operation` live on a JOB INSTANCE, and
+    # `produced_extension` resolves the runner's KIND from the job's own
+    # `runner_kind`. A throwaway probe would default to `svg` (the env-driven
+    # registry is not consulted for a Job that names no runner), so the kind is
+    # passed explicitly -- the same value `verdict_for` already computed. Not
+    # duplicated here: the extension TABLE stays the model's.
+    def step_produced_extension(step, kind = nil)
+      return nil unless step.is_a?(Hash)
+      return COMPOSE_STEP_RULES[:produces] if Job.compose_step?(step)
+
+      kind ||= step["runner"].presence
+      if kind == "bp"
+        op = step["bp"].is_a?(Hash) ? step["bp"]["op"].to_s.strip : ""
+        return op == "blender" ? ".png" : ".svg"
+      end
+      Job::STEP_FILE_RULES.dig(kind, :produces)
+    end
+
+    def step_operation(step)
+      Job.step_operation(step)
+    end
+
+    # A step list arrives either as JSON (string keys, from the form) or as a
+    # Ruby literal in a test (symbol keys). Read it ONE way: `verdict_for` and
+    # `readout` index with strings, so a symbol-keyed step would otherwise look
+    # like a step with no runner at all -- which resolves to the default `svg`
+    # kind and refuses a chain the model accepts.
+    def normalise(raw)
+      return {} unless raw.is_a?(Hash)
+      raw.deep_stringify_keys
+    end
+  end
+
   # Almost always the kind's own static answer, but a BP step is ONE action whose
   # output depends on the operation it was asked for, so its extension is read
   # off that step's own op rather than guessed from the kind. A compose step is
