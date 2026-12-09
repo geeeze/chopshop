@@ -21,8 +21,8 @@ import argparse, http.cookiejar, os, re, sys, urllib.error, urllib.parse, urllib
 
 BASE = os.environ.get("CHOPSHOP_BASE", "http://127.0.0.1:3001").rstrip("/")
 ENV_KEYS = {
-    "<test-handle>": ("~/.hermes/.env", "CHOPSHOP_TEST_ACCOUNT_SECRET"),
-    "<disposable-handle>": ("~/.hermes/.env", "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
+    "<test-handle>": (os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env")), "CHOPSHOP_TEST_ACCOUNT_SECRET"),
+    "<disposable-handle>": (os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env")), "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
 }
 MAGIC_7Z = b"7z\xbc\xaf\x27\x1c"
 

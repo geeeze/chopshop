@@ -32,9 +32,9 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("CHOPSHOP_BASE", "http://127.0.0.1:3001").rstrip("/")
-ENV_FILE = os.path.expanduser("~/.hermes/.env")
+ENV_FILE = os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env"))
 ENV_KEYS = {
-    "<operator-handle>": ("~/.chopshop-studio.env", "CHOPSHOP_PASSWORD"),
+    "<operator-handle>": (os.environ.get("CHOPSHOP_STUDIO_ENV", os.path.expanduser("~/.chopshop-studio.env")), "CHOPSHOP_PASSWORD"),
     "<test-handle>": (ENV_FILE, "CHOPSHOP_TEST_ACCOUNT_SECRET"),
     "<disposable-handle>": (ENV_FILE, "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
 }
