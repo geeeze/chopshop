@@ -125,7 +125,7 @@ at boot. The studio (:3001) runs from
 `chopshop-studio/README.md` with `--env-file .env`.
 
 A container cannot reach another container's loopback publish through
-`host.containers.internal` (169.254.1.2) — measured: refused on a
+`host.containers.internal` (link-local alias) — measured: refused on a
 `-p 127.0.0.1:<port>` publish while the tailnet address answered 200. Point
 `CHOPSHOP_RUNNER_*_URL` at the published tailnet/LAN address, or at the compose
 service name when both are on the compose network.
