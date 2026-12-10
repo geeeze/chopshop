@@ -509,6 +509,12 @@
           </div>
         <% end %>
         <div class="hint"><%= help_tip("runjob.negative_prompt") %></div>
+        <div class="field">
+          <label for="flux_source_item_ids">Frames from scrapbook (ids, pick order)</label>
+          <input id="flux_source_item_ids" class="mono" value=""
+                 placeholder="12, 15, 31 — first, last, then references" />
+          <div class="hint">Picks 2+ scrapbook items: first, last, then references.</div>
+        </div>
       </div>
 
       <%# ====== PROMPT SOURCE: where the prompt comes from ================
@@ -2000,6 +2006,8 @@
   function fluxBlock() {
     var b = { prompt: fieldValue('flux_prompt'), mode: fieldValue('flux_mode') || 'trace' };
     var m = fieldValue('flux_model'); if (m) b.model = m;
+    var frameIds = fieldValue('flux_source_item_ids');
+    if (frameIds) b.source_item_ids = frameIds.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     var w = fieldNum('flux_width'); if (w) b.width = w;
     var h = fieldNum('flux_height'); if (h) b.height = h;
     var st = fieldNum('flux_steps'); if (st) b.steps = st;
@@ -2910,6 +2918,9 @@
     var f = (spec.flux && typeof spec.flux === 'object') ? spec.flux : null;
     if (f) {
       if (f.prompt) document.getElementById('flux_prompt').value = f.prompt;
+      if (f.source_item_ids && f.source_item_ids.length) {
+        document.getElementById('flux_source_item_ids').value = f.source_item_ids.join(', ');
+      }
       if (f.mode) document.getElementById('flux_mode').value = f.mode;
       if (f.model) document.getElementById('flux_model').value = f.model;
       if (f.width) document.getElementById('flux_width').value = f.width;
