@@ -322,9 +322,10 @@ judges the art** — it produces sources, a human picks.
   The service now serves a seventh route, `POST /video_generate`, and a fourth
   registry key, `video_models` on `GET /models`. Both exist **before** any video
   model is: the draft-tier choice (LTX-2.3 Fast / H3 Max Turbo / Wan 3.0 480p)
-  is the operator's, so `VideoModelSpec`/`VIDEO_MODELS` are empty and a legal
-  request answers `501 not_implemented` while an unknown key is a `400` naming
-  what *is* registered. `validate_video_request` (service) and
+  is the operator's, so `VideoModelSpec`/`VIDEO_MODELS` are empty. With no entry,
+  every request answers `400` naming what *is* registered ("none yet"); the
+  `501 not_implemented` branch is unreachable until an entry exists without an
+  engine. `validate_video_request` (service) and
   `FluxConf.validate_video` (studio) refuse a duration/fps/aspect/resolution/
   conditioning word the entry does not offer, in the same sentences; the field
   list and the conditioning vocabulary are pinned by `tests/test_video_registry.py`
