@@ -63,6 +63,30 @@
 ] } %>
 
 <%# ============================================================================
+    TABS — one service, two halves, one panel at a time. The tab bar sits
+    above the halves and the examples section stays shared below both, so the
+    two halves never compete for the first screen and the job specs — the
+    thing an operator actually submits — remain one continuous list.
+%>
+<noscript>
+  <style>
+    /* No JS: show both halves and every spec, and hide the controls that
+       would do the hiding. Content moved, never deleted. */
+    .bp-tabs { display: none; }
+    .bp-tab-panels .bp-half[hidden] { display: block; }
+    .bp-example-picker { display: none; }
+    .bp-example[hidden] { display: block; }
+  </style>
+</noscript>
+<div class="bp-tabs" role="tablist" aria-label="BP half" data-bp-tabs>
+  <button type="button" role="tab" id="bpTabPlot" aria-controls="bpPanelPlot"
+          aria-selected="true" class="bp-tab is-active">Plot</button>
+  <button type="button" role="tab" id="bpTabBlender" aria-controls="bpPanelBlender"
+          aria-selected="false" class="bp-tab" tabindex="-1">Blender</button>
+</div>
+<div class="bp-tab-panels">
+
+<%# ============================================================================
     PLOT — the document half. Its cards render from BpConf::Plot::CARDS and
     its help blocks render from the same fields, so a card's "?" documents
     that card's fields and nothing else by construction. (BpConf is the one
@@ -75,7 +99,8 @@
     all `:static` facts is the service's contract read back (code). Checks is
     the third kind -- a live verdict, so it answers rather than configures.
    ============================================================================ %>
-<section class="bp-half bp-half--plot" data-bp-half="plot" aria-labelledby="bpPlotTitle">
+<section class="bp-half bp-half--plot" id="bpPanelPlot" role="tabpanel"
+         aria-labelledby="bpTabPlot" data-bp-half="plot">
   <div class="bp-half-head">
     <h2 class="bp-half-title" id="bpPlotTitle">Plot</h2>
     <span class="tech-tag">draws documents</span>
@@ -363,7 +388,8 @@
     BLENDER — the 3D half, on the same serve surface the Plot half configures.
     Its cards render from BpConf::Blender::CARDS with the same help-block pairing.
    ============================================================================ %>
-<section class="bp-half bp-half--blender" data-bp-half="blender" aria-labelledby="bpBlenderTitle">
+<section class="bp-half bp-half--blender" id="bpPanelBlender" role="tabpanel"
+         aria-labelledby="bpTabBlender" data-bp-half="blender" hidden>
   <div class="bp-half-head">
     <h2 class="bp-half-title" id="bpBlenderTitle">Blender</h2>
     <span class="tech-tag">renders 3D</span>
@@ -628,6 +654,8 @@
   </div>
 </section>
 
+</div>
+
 <%# ============================================================================
     JOB SPEC EXAMPLES -- one per operation, in the shape the STUDIO posts.
 
@@ -651,14 +679,45 @@
     Each block below is the complete <code>job[spec]</code> value for a BP run on
     the <code>bp</code> runner: paste it as-is. They come from the service's own
     example files rather than from taste, and the studio files every one of them
-    unchanged. The plain pipeline trace is at the end, for contrast — an svg
-    job's spec <em>is</em> the top level, with no wrapper block.
+    unchanged. Pick an operation to show its spec; the pipeline trace — an svg
+    job's spec, which <em>is</em> the top level with no wrapper block — is in
+    the popup at the end, for contrast.
   </p>
+
+  <div class="bp-example-picker" id="bpExamplePicker" role="group"
+       aria-label="Choose a job spec">
+    <div class="bp-example-group">
+      <p class="bp-example-group-label"><span class="bp-group-chip">Plot half</span> 5 operations</p>
+      <div class="bp-example-chips">
+        <button type="button" class="bp-example-chip is-active"
+                data-bp-example-select="generate" aria-pressed="true">Geometry source</button>
+        <button type="button" class="bp-example-chip"
+                data-bp-example-select="digest" aria-pressed="false">Metrics digest</button>
+        <button type="button" class="bp-example-chip"
+                data-bp-example-select="query" aria-pressed="false">Cross-run query</button>
+        <button type="button" class="bp-example-chip"
+                data-bp-example-select="tree" aria-pressed="false">Candidate hierarchy</button>
+        <button type="button" class="bp-example-chip"
+                data-bp-example-select="log" aria-pressed="false">Event log</button>
+      </div>
+    </div>
+    <div class="bp-example-group">
+      <p class="bp-example-group-label"><span class="bp-group-chip">Blender half</span> 1 operation</p>
+      <div class="bp-example-chips">
+        <button type="button" class="bp-example-chip"
+                data-bp-example-select="blender" aria-pressed="false">3D render</button>
+      </div>
+    </div>
+    <button type="button" class="bp-example-chip bp-example-trace"
+            data-popup="bp-trace-popup" aria-haspopup="dialog">
+      Pipeline trace <span class="bp-example-op">an svg job</span>
+    </button>
+  </div>
 
   <% BpExamples::ALL.each do |entry| %>
     <% half_label = entry[:half] == "blender" ? "Blender half" : "Plot half" %>
     <div class="card bp-example" data-bp-example-op="<%= entry[:op] %>"
-         data-bp-example-half="<%= entry[:half] %>">
+         data-bp-example-half="<%= entry[:half] %>"<%= " hidden" unless entry[:op] == "generate" %>>
       <div class="card-head">
         <h3><%= entry[:title] %> <span class="mono bp-example-op">op: <%= entry[:op] %></span></h3>
         <span class="tech-tag"><%= half_label %></span>
@@ -679,23 +738,43 @@
       <script type="application/json" class="bp-example-json" data-bp-example-json="<%= entry[:op] %>"><%== BpExamples.job_spec_json(entry[:op]) %></script>
     </div>
   <% end %>
-
-  <div class="card bp-example" data-bp-example-op="trace" data-bp-example-half="pipeline">
-    <div class="card-head">
-      <h3>Pipeline trace <span class="mono bp-example-op">an svg job</span></h3>
-      <span class="tech-tag">for contrast</span>
-    </div>
-    <p class="bp-example-what"><%= BpExamples::TRACE_NOTE %></p>
-    <div class="actions-row">
-      <button type="button" class="btn btn-secondary bp-example-copy"
-              data-bp-example-copy="trace"
-              title="Copy this spec to the clipboard"
-              aria-label="Copy the trace job spec">Copy spec</button>
-      <span class="tech-tag bp-example-source">from docs/agent-api.md</span>
-    </div>
-    <script type="application/json" class="bp-example-json" data-bp-example-json="trace"><%== JSON.pretty_generate(BpExamples::TRACE) %></script>
-  </div>
 </section>
+
+<%# ============ Pipeline trace: the contrast case, in a popup ============
+    Moved out of the list (#48): an svg job's spec is not a bp operation, so
+    it does not belong in the operation picker. The content is unchanged --
+    same card, same copy control, same provenance -- and it is reachable from
+    the picker's "Pipeline trace" chip. The copy handler is delegated and
+    reads the JSON by op, so it works here without a second binding. %>
+<div class="popup" id="bp-trace-popup" role="dialog" aria-modal="true"
+     aria-labelledby="bp-trace-popup-title" hidden>
+  <div class="popup-panel">
+    <header class="popup-head">
+      <h2 id="bp-trace-popup-title">Pipeline trace <span class="mono">an svg job</span></h2>
+      <button type="button" class="popup-close" data-popup-close aria-label="Close">&times;</button>
+    </header>
+    <div class="popup-body">
+      <div class="card bp-example" data-bp-example-op="trace" data-bp-example-half="pipeline">
+        <div class="card-head">
+          <h3>Pipeline trace <span class="mono bp-example-op">an svg job</span></h3>
+          <span class="tech-tag">for contrast</span>
+        </div>
+        <p class="bp-example-what"><%= BpExamples::TRACE_NOTE %></p>
+        <div class="actions-row">
+          <button type="button" class="btn btn-secondary bp-example-copy"
+                  data-bp-example-copy="trace"
+                  title="Copy this spec to the clipboard"
+                  aria-label="Copy the trace job spec">Copy spec</button>
+          <span class="tech-tag bp-example-source">from docs/agent-api.md</span>
+        </div>
+        <script type="application/json" class="bp-example-json" data-bp-example-json="trace"><%== JSON.pretty_generate(BpExamples::TRACE) %></script>
+      </div>
+      <p class="jev-question">An svg job's spec <em>is</em> the top level, with no
+        <span class="mono">bp</span> wrapper block. That is the one thing an
+        operator arriving from a bp spec gets wrong.</p>
+    </div>
+  </div>
+</div>
 
 <script>
   // #bp-examples-copy: one delegated click handler for every "Copy spec" button.
@@ -742,6 +821,79 @@
       ta.select();
       try { document.execCommand('copy'); done(); } catch (e) { /* nothing to do */ }
       document.body.removeChild(ta);
+    }
+  })();
+</script>
+
+<script>
+  // #bp-tabs-and-picker: the two halves are tabs (one panel at a time), and
+  // the job-spec list is a picker over the six operations, first paint
+  // showing `generate`. Both are progressive: the noscript block above shows
+  // every half and every card, and hides the controls that would hide them.
+  //
+  // Tab behaviour follows the APG tabs pattern: roving tabindex, arrow keys,
+  // Home/End. The picker is a group of toggle buttons (not a radio group,
+  // because the selection is a view, not a form value), so it only needs
+  // click and aria-pressed.
+  (function () {
+    if (window.__csBpTabs) return;
+    window.__csBpTabs = true;
+
+    var tablist = document.querySelector('[data-bp-tabs][role="tablist"]');
+    if (tablist) {
+      var tabs = Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
+      function select(tab, moveFocus) {
+        tabs.forEach(function (t, i) {
+          var on = t === tab;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+          var panel = document.getElementById(t.getAttribute('aria-controls'));
+          if (panel) panel.hidden = !on;
+        });
+        if (moveFocus) tab.focus();
+      }
+      tabs.forEach(function (tab, i) {
+        tab.addEventListener('click', function () { select(tab, false); });
+        tab.addEventListener('keydown', function (e) {
+          var next = null;
+          if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = tabs[(i + 1) % tabs.length];
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = tabs[(i - 1 + tabs.length) % tabs.length];
+          else if (e.key === 'Home') next = tabs[0];
+          else if (e.key === 'End') next = tabs[tabs.length - 1];
+          if (!next) return;
+          e.preventDefault();
+          select(next, true);
+        });
+      });
+      // Server-render already marks the active tab and hides the other panel;
+      // this only normalises tabindex for the roving pattern.
+      select(tabs.filter(function (t) {
+        return t.getAttribute('aria-selected') === 'true';
+      })[0] || tabs[0], false);
+    }
+
+    var picker = document.getElementById('bpExamplePicker');
+    if (picker) {
+      var cards = Array.prototype.slice.call(
+        document.querySelectorAll('.bp-examples .bp-example[data-bp-example-op]'));
+      function select(op) {
+        picker.querySelectorAll('[data-bp-example-select]').forEach(function (btn) {
+          var on = btn.getAttribute('data-bp-example-select') === op;
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+          btn.classList.toggle('is-active', on);
+        });
+        cards.forEach(function (card) {
+          if (card.getAttribute('data-bp-example-op') === op) card.removeAttribute('hidden');
+          else card.setAttribute('hidden', '');
+        });
+      }
+      picker.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-bp-example-select]');
+        if (!btn) return;
+        select(btn.getAttribute('data-bp-example-select'));
+      });
+      var initial = picker.querySelector('[data-bp-example-select][aria-pressed="true"]');
+      if (initial) select(initial.getAttribute('data-bp-example-select'));
     }
   })();
 </script>

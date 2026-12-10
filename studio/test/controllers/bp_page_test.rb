@@ -1406,4 +1406,95 @@ class BpExamplesSectionTest < ActionDispatch::IntegrationTest
     refute_includes view, "var BP_EXAMPLES",
       "the specs live in the model and the page, never in a JS constant too"
   end
+
+  # --- the operation picker and the half tabs (#48) --------------------------
+  # Server-rendered state is what these can pin: first paint shows one
+  # operation's spec, every card is still in the DOM, and the trace is a
+  # popup rather than a seventh operation. The JS behaviour itself (clicking
+  # a chip, arrow keys on the tab) has no harness here, so the view is also
+  # asserted to carry the wiring.
+
+  test "first paint shows one operation's spec: generate, with the rest hidden" do
+    d = bp_page
+    section = d.at_css("section.bp-examples")
+    cards = section.css(".bp-example[data-bp-example-op]")
+    assert_equal 6, cards.size, "the six operations are all in the list"
+
+    visible = cards.reject { |c| c.key?("hidden") }
+    assert_equal 1, visible.size, "first paint shows exactly one spec"
+    assert_equal "generate", visible.first["data-bp-example-op"]
+
+    # Every card is still reachable in the DOM, just not painted.
+    cards.each do |card|
+      op = card["data-bp-example-op"]
+      assert card.at_css("script[data-bp-example-json='#{op}']"),
+        "#{op}: its spec block is still in the DOM"
+      assert card.at_css("[data-bp-example-copy='#{op}']"),
+        "#{op}: its copy control is still in the DOM"
+    end
+  end
+
+  test "the picker names all six operations and the trace opens a popup" do
+    d = bp_page
+    picker = d.at_css("#bpExamplePicker")
+    refute_nil picker, "the examples section needs a picker"
+
+    selected = picker.css("[data-bp-example-select]").map { |b| b["data-bp-example-select"] }
+    assert_equal %w[generate digest query tree log blender], selected,
+      "the picker offers exactly the six operations, in order"
+
+    # The trace is not an operation: it is a chip that opens a popup.
+    refute_includes selected, "trace"
+    trace_chip = picker.at_css("[data-popup='bp-trace-popup']")
+    refute_nil trace_chip, "the trace is reachable from a chip"
+    assert_equal "dialog", trace_chip["aria-haspopup"]
+
+    popup = d.at_css("#bpTracePopup") || d.at_css("#bp-trace-popup")
+    refute_nil popup, "the trace has a popup"
+    assert popup["hidden"], "and it starts hidden"
+    card = popup.at_css(".bp-example[data-bp-example-op='trace']")
+    refute_nil card, "the popup carries the trace card itself"
+    spec = JSON.parse(card.at_css("script[data-bp-example-json='trace']").text)
+    refute spec.key?("bp"), "the svg spec still has no wrapper block"
+  end
+
+  test "the two halves are tabs, with Plot selected and Blender hidden" do
+    d = bp_page
+    tablist = d.at_css('[data-bp-tabs][role="tablist"]')
+    refute_nil tablist, "the halves need a tab list"
+    tabs = tablist.css('[role="tab"]')
+    assert_equal 2, tabs.size, "two halves, two tabs"
+    assert_equal "bpTabPlot", tabs.first["id"]
+    assert_equal "true", tabs.first["aria-selected"], "Plot is selected on first paint"
+    assert_equal "false", tabs.last["aria-selected"]
+    assert_equal "-1", tabs.last["tabindex"], "roving tabindex: the inactive tab is not in the tab order"
+
+    plot = d.at_css("#bpPanelPlot")
+    blender = d.at_css("#bpPanelBlender")
+    refute_nil plot, "the Plot panel exists"
+    refute_nil blender, "the Blender panel exists"
+    assert_nil plot["hidden"], "Plot is painted"
+    assert blender["hidden"], "Blender is hidden until selected"
+  end
+
+  test "the noscript fallback shows every half and every spec" do
+    view = File.read(Rails.root.join("app/views/pages/bp.html.erb"))
+    assert_includes view, "<noscript>",
+      "the page must not lock a no-JS operator out of the content it moved"
+    assert_includes view, ".bp-example-picker { display: none; }",
+      "the picker is hidden without JS, so nothing appears to do nothing"
+    assert_includes view, ".bp-example[hidden] { display: block; }",
+      "and every spec stays reachable"
+    assert_includes view, ".bp-tab-panels .bp-half[hidden] { display: block; }",
+      "and both halves stay reachable"
+  end
+
+  test "the view wires the tab and picker behaviour" do
+    view = File.read(Rails.root.join("app/views/pages/bp.html.erb"))
+    assert_includes view, "data-bp-tabs", "the tab list is marked for the script"
+    assert_includes view, "role=\"tab\"", "tabs carry the APG role"
+    assert_includes view, "ArrowRight", "the tab strip supports arrow keys"
+    assert_includes view, "data-bp-example-select", "the picker chips are marked"
+    assert_includes view, "aria-pressed", "the picker state is exposed"
+  end
 end

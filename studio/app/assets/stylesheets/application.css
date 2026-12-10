@@ -6382,3 +6382,109 @@ h3.record-section {
 .first-job-checklist-head .first-job-dismiss { margin-left: auto; }
 .first-job-steps { margin: var(--space-sm) 0 0; padding-left: 1.6rem; }
 .first-job-steps li { margin-bottom: 0.35rem; }
+
+/* ============================================================================
+   BP: half tabs and the job-spec picker (#48). The tab bar wraps the two
+   halves only; the examples section stays shared below both. The picker shows
+   one operation's spec card at a time, first paint `generate`, and the trace
+   is a popup rather than a seventh operation. Appended last, per the landing
+   convention, so the block is one deletable unit. */
+
+.bp-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-md);
+}
+.bp-tab {
+  appearance: none;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 0.5rem 0.9rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.bp-tab:hover { color: var(--text); }
+.bp-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--primary-light);
+}
+.bp-tab:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+
+/* Inside the tab panel the halves are panels, not stacked sections: the
+   divider rule that sits above the second half would draw against the tab
+   bar, so it is lifted here. */
+.bp-tab-panels .bp-half + .bp-half {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The picker: group chips in the #1 palette-chip language (pill, border,
+   surface-hover), one row of operation buttons per group, and the trace as
+   a chip that opens its popup rather than an operation. */
+.bp-example-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-sm) var(--space-lg);
+  margin: 0 0 var(--space-md);
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.bp-example-group { display: flex; flex-direction: column; gap: 0.4rem; }
+.bp-example-group-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+/* #1's chip, minus the swatch: a static label, not a control. */
+.bp-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 50px;
+  background: var(--surface-hover);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+.bp-example-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.bp-example-chip {
+  appearance: none;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 50px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.bp-example-chip:hover { border-color: var(--border-glow); color: var(--text); }
+.bp-example-chip[aria-pressed="true"] {
+  border-color: var(--primary-light);
+  background: var(--surface-active);
+  color: var(--text);
+}
+.bp-example-chip:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+.bp-example-trace { border-style: dashed; }
+.bp-example-trace .bp-example-op { color: var(--text-tertiary); font-size: 0.7rem; }
+
+/* The picker's selection is a view, not a form value: hidden cards stay in
+   the DOM (the copy handler and the tests find them), just not painted. */
+.bp-example[hidden] { display: none; }
+
+@media (max-width: 860px) {
+  .bp-example-picker { gap: var(--space-sm); padding: 0.75rem; }
+  .bp-tab { padding: 0.45rem 0.7rem; font-size: 0.8rem; }
+}
