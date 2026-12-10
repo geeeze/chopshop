@@ -76,8 +76,8 @@ descriptor like "offensive, humorous". The mashup capability is **LIVE**:
 popup are implemented in `app/controllers/mashups_controller.rb`,
 `app/lib/mashup_client.rb`, `app/models/mashup_chain.rb` and
 `app/views/jobs/new.html.erb`. `MemeVocabulary` provides `labels`, `valid?`,
-`word`, `check` and `to_contract`, so the descriptor seam is wired to that
-combinator rather than being a future capability.
+`word`, `check` and `to_contract`, but no mashup path consumes those memetic
+labels yet, so that descriptor axis remains a future capability, not a live one.
 
 Seams: `app/lib/meme_vocabulary.rb`, `GET /datasets/meme-labels`
 (`DatasetsController#meme_labels`), `bin/generate-meme-vocabulary-fixture

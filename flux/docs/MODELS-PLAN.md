@@ -5,10 +5,12 @@ after a research pass (`docs/MODELS.md` carries the findings the user-facing doc
 need). W1 (registry candidates: register Z-Image-Turbo, refuse the four that did
 not fit or may not ship) landed in `b98c2da`; W2 (the output-side passes) landed
 in `4bfa241`. W1 and W2 are recorded as LANDED in `CONTEXT.md`, and the measured
-numbers live in `docs/API.md`. W3 (docs and the studio parity work) landed in
-`382a74c` (#63, closed 2026-12-10): the studio's `FluxConf` mirror carries
-`z-image-turbo` and `steps_allowed`, the LM Studio token knob is present on both
-sides, and the parity tests no longer skip the monorepo's `flux/` sibling.
+numbers live in `docs/API.md`. W3's studio parity work landed in `382a74c` (#63,
+closed 2026-12-10): the studio's `FluxConf` mirror carries `z-image-turbo` and
+`steps_allowed`, the LM Studio token knob is present on both sides, and the
+parity tests no longer skip the monorepo's `flux/` sibling. `docs/MODELS.md`
+landed separately and is linked from `flux/README.md`; the studio `/flux` page
+still renders the registry popup rather than linking to it.
 
 Two goals, one shape:
 
@@ -169,10 +171,12 @@ already exists in `chopshop-bp`), not a scoring engine.
 
 ## 4. W3 — docs and parity
 
-**Status: LANDED in `382a74c` (#63, 2026-12-10).** The bullets below are the
-original brief, kept for the record; the studio mirror now carries
-`z-image-turbo` and `steps_allowed`, the token knob is present on both sides,
-and the parity tests read the monorepo's `flux/` sibling.
+**Status: the parity half LANDED in `382a74c` (#63, 2026-12-10); the docs half
+landed separately — `docs/MODELS.md` exists and is linked from `flux/README.md`,
+but not from the studio `/flux` page.** The bullets below are the original brief,
+kept for the record; the studio mirror now carries `z-image-turbo` and
+`steps_allowed`, the token knob is present on both sides, and the parity tests
+read the monorepo's `flux/` sibling.
 
 - `docs/MODELS.md` is the new quality/fit/tips reference; link it from `README.md`
   (one line) and from the studio's `/flux` page.
