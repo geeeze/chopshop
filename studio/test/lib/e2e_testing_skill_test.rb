@@ -284,6 +284,14 @@ class E2eTestingSkillTest < ActiveSupport::TestCase
     # the distinction collapses, which is the only way this stays true as rules
     # are added.
     out, status = Open3.capture2e("python3", SYNC, "--check", chdir: ROOT)
+    # A checkout with no skill SOURCE (CI: there is no ~/.hermes) cannot exercise
+    # this check at all -- the script says so itself. Skipping with that reason is
+    # the same discipline the sibling-repo parity tests use: absent input is a
+    # skip, a PRESENT source that would publish a host fact is a failure.
+    if out.include?("no SKILL.md on disk under")
+      skip "no on-disk skill source in this environment (no ~/.hermes/skills); " \
+           "the publish check cannot be exercised here"
+    end
     assert status.success?,
            "sync-skills --check failed, which now includes the handle-redaction " \
            "self-check:\n#{out}"

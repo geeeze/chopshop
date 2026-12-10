@@ -2,6 +2,7 @@ ENV["RAILS_ENV"] ||= "test"
 require_relative "../config/environment"
 require "rails/test_help"
 require "tmpdir"
+require "fileutils"
 
 # Tests hash passwords at the minimum bcrypt cost — the suite seeds the test user
 # in every test's transaction, and production cost would make that seconds each.
@@ -92,6 +93,11 @@ class ActiveSupport::TestCase
     User.find_or_create_by!(handle: "test") { |u| u.password = "test-password" }
     Current.reset
     Current.user_handle = "test"
+    # storage/uploads is GITIGNORED, so a fresh clone (CI) does not have it and
+    # every test that writes an artifact there dies with Errno::ENOENT. Creating
+    # it here is the fix rather than in the workflow: the dependency is the
+    # suite's, and a developer's first run hits the same hole.
+    FileUtils.mkdir_p(uploads_dir)
     @uploads_before = snapshot_uploads
     # The login throttle counts POSTs per IP in the cache store, and the test
     # cache store is a process-wide memory store — so without a clean slate each
