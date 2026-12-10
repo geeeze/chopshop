@@ -122,11 +122,19 @@ class LtxClient:
     # -- the contract ---------------------------------------------------------
 
     def generate(self, *, prompt: str, image: str | None = None,
+                 last_image: str | None = None,
+                 reference_images: list[str] | tuple[str, ...] | None = None,
                  duration_s: float | int | None = None,
                  resolution: str | None = None,
                  fps: int | None = None,
                  aspect: str | None = None) -> dict:
         """Submit one job and return its bytes plus a small provenance dict.
+
+        ``last_image`` is the second frame for first/last conditioning; the
+        LTX API names it ``last_frame_uri``. ``reference_images`` is refused:
+        LTX-2.3 does not document reference-image input, and silently dropping
+        references would change what is being judged. The caller records that
+        as a caller error (the studio preflight and this check agree).
 
         Raises LtxError with the API's own message (or a transport description)
         on any failure; the caller records that in the job's spec rather than
@@ -136,8 +144,14 @@ class LtxClient:
             raise LtxError("LTX_API_KEY is not set; the LTX entry needs an API key")
         if not prompt or not prompt.strip():
             raise LtxError("prompt must be a non-empty string")
+        if reference_images:
+            raise LtxError(
+                "ltx-2-3-fast does not accept reference images; it offers "
+                "text, img2vid and first_last_frame only")
+        if last_image and not image:
+            raise LtxError("a last frame requires a first frame (image)")
 
-        endpoint = "image-to-video" if image else "text-to-video"
+        endpoint = "image-to-video" if (image or last_image) else "text-to-video"
         body: dict = {
             "prompt": prompt,
             "model": MODEL,
@@ -145,6 +159,8 @@ class LtxClient:
         }
         if image:
             body["image_uri"] = image
+        if last_image:
+            body["last_frame_uri"] = last_image
         if duration_s is not None:
             body["duration"] = int(duration_s)
         if resolution is not None or aspect is not None:
@@ -174,13 +190,24 @@ class LtxClient:
                     raise LtxError("ltx: job %s completed with no video_url: %r"
                                    % (job_id, status))
                 body_bytes = self._get_bytes(url)
-                return {
+                returned = {
                     "bytes": body_bytes,
                     "job_id": job_id,
                     "endpoint": endpoint,
                     "model": MODEL,
                     "video_url": url,
                 }
+                # A provider that reports its own spend is recorded verbatim
+                # when it does; the studio prefers this over price arithmetic
+                # and labels the source. Nothing here invents a number when
+                # the provider reports none.
+                usage = status.get("usage") or result.get("usage") or {}
+                reported = result.get("cost_usd") or usage.get("cost_usd") or usage.get("cost")
+                if (isinstance(reported, (int, float))
+                        and not isinstance(reported, bool) and reported >= 0):
+                    returned["cost_usd"] = float(reported)
+                    returned["cost_source"] = "provider reported"
+                return returned
             if state in ("failed", "error", "content_filtered_error",
                          "insufficient_funds_error"):
                 raise LtxError("ltx job %s failed: %s"

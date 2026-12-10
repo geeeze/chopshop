@@ -199,10 +199,12 @@
          download="<%= video %>">Download clip</a>
       <span class="job-video__facts mono">
         <% rendered = @job.flux_config["rendered"] || {} %>
+        <% cost = rendered["cost_usd"] %>
         <%= [rendered["model"], (rendered["duration_s"] ? "#{rendered['duration_s']}s" : nil),
              rendered["fps"] ? "#{rendered['fps']} fps" : nil,
              rendered["resolution"], rendered["aspect"],
-             Array(rendered["conditioning"]).join("+")].compact.join(" · ") %>
+             Array(rendered["conditioning"]).join("+"),
+             cost ? "$#{format('%.4f', cost)}" + (rendered["cost_source"] ? " · #{rendered['cost_source']}" : "") : nil].compact.join(" · ") %>
       </span>
     </div>
   </section>

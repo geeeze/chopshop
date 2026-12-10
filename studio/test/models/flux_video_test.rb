@@ -104,7 +104,12 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_equal ["720p"], entry["resolutions"]
     assert_equal [24, 25], entry["fps_allowed"]
     assert_equal %w[16:9 9:16], entry["aspects"]
-    assert_equal %w[text img2vid], entry["conditioning"]
+    assert_equal %w[text img2vid first_last_frame], entry["conditioning"]
+    assert_empty FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", conditioning: %w[first_last_frame])
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", conditioning: %w[reference_images]).first,
+      "does not offer conditioning"
 
     assert_empty FluxConf.validate_video(
       model_key: "ltx-2-3-fast-720p", duration_s: 20, fps: 24,
@@ -168,6 +173,47 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_includes error.message, "unknown video model"
   end
 
+  test "video_plan maps the frame count to conditioning and frame roles" do
+    assert_equal ["text"], RunJob.video_plan({})[:conditioning]
+    assert_equal ["img2vid"], RunJob.video_plan({ "image" => "a" })[:conditioning]
+    assert_equal ["first_last_frame"],
+                 RunJob.video_plan({ "image" => "a", "references" => ["b"] })[:conditioning]
+    plan = RunJob.video_plan({ "image" => "a", "references" => %w[b c] })
+    assert_equal ["first_last_frame", "reference_images"], plan[:conditioning]
+    assert_equal 3, plan[:frames].size
+  end
+
+  test "validate_flux_spec! accepts a first/last pick and refuses a reference set LTX lacks" do
+    ok = { "flux" => { "mode" => "video", "prompt" => "x",
+                       "video_model" => "ltx-2-3-fast-720p",
+                       "duration_s" => 4.0, "image" => "a", "references" => ["b"] } }
+    RunJob.validate_flux_spec!(ok) # no raise
+
+    refused = { "flux" => { "mode" => "video", "prompt" => "x",
+                            "video_model" => "ltx-2-3-fast-720p",
+                            "duration_s" => 4.0,
+                            "image" => "a", "references" => %w[b c] } }
+    error = assert_raises(FluxClient::FluxError) { RunJob.validate_flux_spec!(refused) }
+    assert_includes error.message, "reference_images"
+    assert_includes error.message, "does not offer"
+  end
+
+  test "validate_flux_spec! refuses a video job over the per-job cost cap" do
+    previous = ENV[VideoCost::CAP_ENV]
+    ENV[VideoCost::CAP_ENV] = "0.50"
+    over = { "flux" => { "mode" => "video", "prompt" => "x",
+                        "video_model" => "ltx-2-3-fast-720p", "duration_s" => 20.0 } }
+    error = assert_raises(FluxClient::FluxError) { RunJob.validate_flux_spec!(over) }
+    assert_includes error.message, "cost cap"
+    assert_includes error.message, "0.6000"
+
+    within = { "flux" => { "mode" => "video", "prompt" => "x",
+                          "video_model" => "ltx-2-3-fast-720p", "duration_s" => 5.0 } }
+    RunJob.validate_flux_spec!(within) # no raise
+  ensure
+    ENV[VideoCost::CAP_ENV] = previous
+  end
+
   test "validate_flux_spec! still judges a plain image spec by the image rules" do
     # A raster request is NOT diverted to the video rules: an illegal width is
     # still refused by FluxConf.validate, which is the behaviour that predates
@@ -204,6 +250,129 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_equal ["text"], rendered["conditioning"],
                  "with no reference the clip is text-conditioned, derived not trusted"
     assert File.exist?(job.input_path), "input_path points at the stored clip"
+  ensure
+    cleanup_test_uploads("video_*")
+  end
+
+  test "run_video prefers a provider-reported cost over the price arithmetic" do
+    job = Job.create!(name: "clip-cost", runner: "flux", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "a kite",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0 } })
+    job.update!(state: "running")
+    fake = { name: "clip-2.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: { "video" => { "cost_usd" => 1.25,
+                                  "cost_source" => "provider reported" } },
+             entry: { "model" => "synthetic-draft", "duration_s" => 4.0,
+                      "fps" => 24 } }
+    original = FluxClient.method(:generate_video)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **_k| fake }
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original)
+    end
+
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal 1.25, rendered["cost_usd"],
+                 "a provider-reported cost is recorded verbatim"
+    assert_equal "provider reported", rendered["cost_source"],
+                 "and labelled as reported, not as price arithmetic"
+  ensure
+    cleanup_test_uploads("video_*")
+  end
+
+  test "run_video carries a picker pick as first/last/reference and their prompts" do
+    dir = Rails.root.join("storage", "scrapbook")
+    dir.mkpath
+    mk = lambda do |name, prompt|
+      path = dir.join("test_pick_#{SecureRandom.hex(4)}.png")
+      File.binwrite(path, "\x89PNG\r\n\x1a\nx")
+      job = Job.create!(name: "src-#{name}", runner: "mock", source_kind: "raster",
+                        input_path: "x.png", spec: { "flux" => { "prompt" => prompt } })
+      ScrapbookItem.create!(name: name, kind: "upload", file: File.basename(path),
+                            owner: "test", job_id: job.id)
+    end
+    a = mk.call("a", "one")
+    b = mk.call("b", "two")
+    c = mk.call("c", "three")
+
+    job = Job.create!(name: "clip-pick", runner: "mock", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "ignored",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0,
+                                          "source_item_ids" => [a.id, b.id, c.id] } })
+    job.update!(state: "running")
+
+    captured = {}
+    fake = { name: "clip-3.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: {}, entry: { "model" => "synthetic-draft", "duration_s" => 4.0, "fps" => 24 } }
+    original_generate = FluxClient.method(:generate_video)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **kw| captured[:kw] = kw; fake }
+    plan_struct = Struct.new(:prompt, :shots, :rationale)
+    original_plan = VideoPlanClient.method(:synthesize)
+    VideoPlanClient.define_singleton_method(:synthesize) { |_sources| plan_struct.new("merged prompt", ["s1"], "why") }
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original_generate)
+      VideoPlanClient.singleton_class.send(:remove_method, :synthesize)
+      VideoPlanClient.define_singleton_method(:synthesize, original_plan)
+    end
+
+    kw = captured[:kw]
+    assert_equal kw[:image], VideoPicker.data_url(a)
+    assert_equal kw[:last_image], VideoPicker.data_url(c)
+    assert_equal [VideoPicker.data_url(b)], kw[:reference_images]
+    assert_equal "merged prompt", kw[:prompt], "the picked items' prompts reach the merge layer"
+
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal "a", rendered["first_frame"]
+    assert_equal "c", rendered["last_frame"]
+    assert_equal ["b"], rendered["reference_set"]
+    assert_equal ["s1"], rendered["shot_list"]
+  ensure
+    Dir.glob(dir.join("test_pick_*")).each { |f| File.delete(f) } if defined?(dir) && dir
+    cleanup_test_uploads("video_*")
+  end
+
+  test "run_video plans the picked prompts and records the shot list" do
+    job = Job.create!(name: "clip", runner: "flux", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "operator prompt",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0,
+                                          "source_prompts" => ["one", "two"] } })
+    job.update!(state: "running")
+    fake = { name: "clip-1.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: {}, entry: { "model" => "synthetic-draft", "duration_s" => 4.0,
+                                "fps" => 24 } }
+    captured = {}
+    original_generate = FluxClient.method(:generate_video)
+    original_plan = VideoPlanClient.method(:synthesize)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **kw| captured[:kw] = kw; fake }
+    VideoPlanClient.define_singleton_method(:synthesize) do |sources, **_|
+      captured[:sources] = sources
+      VideoPlanClient::Result.new(prompt: "merged", shots: ["s1"], rationale: "r")
+    end
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original_generate)
+      VideoPlanClient.singleton_class.send(:remove_method, :synthesize)
+      VideoPlanClient.define_singleton_method(:synthesize, original_plan)
+    end
+
+    assert_equal ["one", "two"], captured[:sources]
+    assert_equal "merged", captured[:kw][:prompt]
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal ["s1"], rendered["shot_list"]
+    assert_equal "r", rendered["plan_rationale"]
   ensure
     cleanup_test_uploads("video_*")
   end

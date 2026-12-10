@@ -833,7 +833,7 @@ VIDEO_MODELS: dict[str, VideoModelSpec] = {
         resolutions=("720p",),
         fps_allowed=(24, 25),
         aspects=("16:9", "9:16"),
-        conditioning=("text", "img2vid"),
+        conditioning=("text", "img2vid", "first_last_frame"),
         notes="LTX-2.3 Fast via the LTX API (api.ltx.io, /v2/image-to-video "
               "or /v2/text-to-video), $0.03/s at 720p, 24/25 fps, 6-20s, "
               "16:9 and 9:16. Serverless, so no local footprint. The entry "

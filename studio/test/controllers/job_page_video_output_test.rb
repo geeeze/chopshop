@@ -75,6 +75,26 @@ class JobPageVideoOutputTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a finished video job's page shows its recorded spend and its source" do
+    with_flux_kind do
+      login!
+      file = write_clip("test_vid_cost_#{SecureRandom.hex(4)}.mp4")
+      job = video_job(rendered: { "file" => file, "model" => "synthetic-draft",
+                                 "duration_s" => 20.0, "fps" => 24,
+                                 "resolution" => "720p", "aspect" => "16:9",
+                                 "conditioning" => ["text"],
+                                 "cost_usd" => 0.6,
+                                 "cost_source" => "price_class arithmetic (provider did not report)" })
+      get job_path(job)
+      assert_response :success
+      assert_includes response.body, "$0.6000",
+                      "the finished job shows the recorded spend"
+      assert_includes response.body, "price_class arithmetic",
+                      "and the source of that number, not just the number"
+      cleanup_test_uploads(/\Atest_vid_cost_/)
+    end
+  end
+
   test "an image job's page renders no player" do
     with_flux_kind do
       login!

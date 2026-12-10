@@ -852,23 +852,64 @@ class RunJob < ApplicationJob
   # hand-written word keeps the record honest about what conditioned the clip.
   def run_video(job)
     cfg = job.flux_config
-    references = flux_reference_data_urls(job)
-    conditioning = Array(cfg["conditioning"]).map(&:to_s).reject(&:empty?)
-    conditioning = [references.any? ? "img2vid" : "text"] if conditioning.empty?
+    frames = flux_reference_data_urls(job)
+    picked_ids = cfg["source_item_ids"].presence
+    picked_names = []
+    if picked_ids
+      # A picker pick (#53): resolve the ids to first/last/reference frames and
+      # the items' prompts, in pick order, before anything is sent.
+      resolved = VideoPicker.resolve(picked_ids)
+      frames = [resolved[:image], resolved[:last_image], *resolved[:references]].compact
+      picked_names = resolved[:names]
+      cfg = cfg.merge("source_prompts" => resolved[:source_prompts])
+    end
+    plan = RunJob.video_plan(cfg)
+    conditioning = plan[:conditioning]
+    image = frames[0]
+    last_image = frames.length > 1 ? frames[-1] : nil
+    reference_images = frames.length > 2 ? frames[1..-2] : nil
 
-    rendered = FluxClient.generate_video(
-      job.generator_base_url,
-      prompt: job.flux_prompt,
+      sources = cfg["source_prompts"]
+      sources = sources.map { |s| s.to_s.strip }.reject(&:empty?) if sources.is_a?(Array)
+      plan_result = nil
+      prompt = job.flux_prompt
+      if sources && sources.length >= 2
+        # The per-request planning layer (#68): the picked items' prompts become one
+        # merged prompt + an ordered shot list. When it is absent (no source_prompts
+        # in the spec) the operator's prompt is used as-is; when it is present and
+        # the planner fails, the job fails rather than silently concatenating.
+        plan_result = VideoPlanClient.synthesize(sources)
+        prompt = plan_result.prompt
+      end
+
+      rendered = FluxClient.generate_video(
+        job.generator_base_url,
+        prompt: prompt,
       model: cfg["video_model"],
       duration_s: cfg["duration_s"],
       fps: cfg["fps"],
       aspect: cfg["aspect"],
       resolution: cfg["resolution"],
       conditioning: conditioning,
-      image: references.first
+      image: image,
+      last_image: last_image,
+      reference_images: reference_images
     )
 
-    # Cancelled while the service was rendering: drop the clip and store nothing.
+          # A provider that reported its own spend wins over price arithmetic; the
+      # source label keeps the two from being confused. When it reported none,
+      # the recorded rate is used as before.
+      reported = rendered[:meta]["video"] || {}
+      reported_cost = reported["cost_usd"]
+      cost = if reported_cost.is_a?(Numeric) && reported_cost.to_f >= 0
+        { cost_usd: reported_cost.to_f, duration_s: cfg["duration_s"].to_f,
+          basis: reported["cost_source"] || "provider reported",
+          source: "provider reported" }
+      else
+        VideoCost.estimate(cfg)
+      end
+
+      # Cancelled while the service was rendering: drop the clip and store nothing.
     return if job.reload.state != "running"
 
     uploads = Rails.root.join("storage", "uploads")
@@ -886,7 +927,13 @@ class RunJob < ApplicationJob
       "aspect" => entry["aspect"] || cfg["aspect"],
       "resolution" => entry["resolution"] || cfg["resolution"],
       "conditioning" => conditioning,
-      "reference" => references.any? ? job.flux_reference_names.first : nil,
+      "first_frame" => picked_names.any? ? picked_names.first : (frames.any? ? job.flux_reference_names.first : nil),
+      "last_frame" => picked_names.length > 1 ? picked_names.last : (frames.length > 1 ? job.flux_reference_names.last : nil),
+      "reference_set" => picked_names.length > 2 ? picked_names[1..-2] : (frames.length > 2 ? job.flux_reference_names[1..-2] : []),
+      "shot_list" => plan_result&.shots,
+      "plan_rationale" => plan_result&.rationale,
+      "cost_usd" => cost&.fetch(:cost_usd, nil),
+      "cost_source" => cost&.fetch(:source, nil),
       "seconds" => entry["seconds"]
     }.compact
 
@@ -1198,6 +1245,34 @@ class RunJob < ApplicationJob
   # behaviour puts it, with the service's own sentence) onto a flash. The
   # service's 403 stays the licence gate.
   #
+  # The conditioning a video request implies from its frames, in the order the
+  # operator gave them (`image` is the first reference, `references` follow).
+  # This is the one place that decides frames -> conditioning, so the preflight
+  # and the runner cannot disagree: a preflight that checks a different
+  # conditioning than the runner sends is how an unsupported combination slips
+  # through. The plan carries the frame roles too, so the runner maps the same
+  # list it validated.
+  #
+  #   0 frames            -> text
+  #   1 frame             -> img2vid (start frame)
+  #   2 frames            -> first_last_frame (first + last)
+  #   3+ frames           -> first_last_frame + reference_images (middle frames
+  #                         are the reference set); a model that does not offer
+  #                         reference_images refuses this in preflight, before
+  #                         anything is sent.
+  def self.video_plan(block)
+    listed = [block["image"]] + Array(block["references"])
+    listed = listed.map { |name| name.to_s.strip }.reject(&:blank?)
+    case listed.size
+    when 0 then { frames: [], conditioning: ["text"] }
+    when 1 then { frames: [listed.first], conditioning: ["img2vid"] }
+    when 2 then { frames: [listed.first, listed.last], conditioning: ["first_last_frame"] }
+    else
+      { frames: [listed.first, *listed[1..-2], listed.last],
+        conditioning: ["first_last_frame", "reference_images"] }
+    end
+  end
+
   # A width or height the spec does not carry means the MODEL'S OWN DEFAULT
   # rather than an absent value, so it is filled in from the registry's
   # defaults before the check rather than left to be refused as "required":
@@ -1215,15 +1290,19 @@ class RunJob < ApplicationJob
     # want of a width. Same shape: problems raise, with the registry's own
     # sentences, before anything is enqueued.
     if block["mode"].to_s == "video"
+      plan = RunJob.video_plan(block)
       problems = FluxConf.validate_video(
         model_key: block["video_model"],
         duration_s: block["duration_s"],
         fps: block["fps"],
         aspect: block["aspect"],
         resolution: block["resolution"],
-        conditioning: block["conditioning"]
+        conditioning: plan[:conditioning]
       )
       raise FluxClient::FluxError, problems.join("; ") if problems.any?
+
+      cost_refusal = VideoCost.refusal(block)
+      raise FluxClient::FluxError, cost_refusal if cost_refusal
 
       return true
     end
