@@ -1,21 +1,42 @@
-<%# DATA-LAYER HEALTH BANNER (#3) -- the kb's `.banner.warn` under the header,
-    backported. ONE line, amber, listing the audit's unresolved checks and
-    linking to /audit for the full picture.
+<%# DATA-LAYER HEALTH BANNER (#3, split by #71) -- the kb's `.banner.warn`
+    under the header. Debt and coverage are separate lists: debt is data that
+    should exist and doesn't; coverage is work that hasn't happened yet. A new
+    project with no output is not "data debt".
 
-    FED BY THE AUDIT, NOT A SECOND IMPLEMENTATION: `AuditGaps.banner` is a
+    FED BY THE AUDIT, NOT A SECOND IMPLEMENTATION: `AuditGaps.banner_data` is a
     projection of `AuditGaps.report` -- the SAME document /audit renders -- so
-    the banner and the page cannot disagree about what is wrong.
+    the banner and the page cannot disagree about what is wrong. Each item links
+    to its filtered `/audit?gap=...` list; the list is capped at three with a
+    "+N more" to the full audit.
 
     Rendered by the LAYOUT, under the header, on every authed page. It renders
-    NOTHING when the data layer is clean: a banner that is always there is
-    chrome, not a warning. %>
-<% gaps = AuditGaps.banner %>
-<% if gaps.any? %>
+    NOTHING when the data layer is clean, or after the operator dismisses it for
+    this browser session. %>
+<% banner = AuditGaps.banner_data %>
+<% debt = banner[:debt] %>
+<% coverage = banner[:coverage] %>
+<% dismissed = cookies[:health_banner_dismissed].present? %>
+<% if (debt.any? || coverage.any?) && !dismissed %>
   <div class="banner warn" role="status" data-health-banner>
     <div class="container">
-      <span class="banner-label">data debt:</span>
-      <span class="banner-list"><%= gaps.map { |name, n| "#{name} (#{n})" }.join(" · ") %></span>
+      <% if debt.any? %>
+        <span class="banner-label">data debt:</span>
+        <span class="banner-list">
+          <% debt.first(3).each do |item| %>
+            <a href="<%= audit_path(gap: "#{item[:group]}.#{item[:key]}") %>" class="banner-item"><%= item[:name] %> (<%= item[:n] %>)</a>
+          <% end %>
+          <% if debt.size > 3 %>
+            <a href="<%= audit_path %>" class="banner-item banner-more">+<%= debt.size - 3 %> more →</a>
+          <% end %>
+        </span>
+      <% end %>
+      <% if coverage.any? %>
+        <span class="banner-note"><%= debt.any? ? "· " : "" %>not yet: <%= coverage.map { |item| "#{item[:name]} (#{item[:n]})" }.join(" · ") %></span>
+      <% end %>
       <a href="<%= audit_path %>" class="banner-link">full audit →</a>
+      <%= form_with url: dismiss_health_banner_path, method: :post, local: true, class: "banner-dismiss-form" do %>
+        <button type="submit" class="banner-dismiss" aria-label="Dismiss the data health banner for this session" title="Dismiss for this session">×</button>
+      <% end %>
     </div>
   </div>
 <% end %>

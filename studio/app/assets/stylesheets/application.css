@@ -3018,6 +3018,28 @@ table.candidates.proofs-tbl td:nth-child(2) {
   text-underline-offset: 2px;
   white-space: nowrap;
 }
+/* #71: debt items are links to their filtered audit list; coverage is a
+   neutral "not yet" note, not amber debt. The dismiss control is a session
+   cookie, so it is a small form, not a second page. */
+.banner-item {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+.banner-more { opacity: 0.9; }
+.banner-note { color: var(--text-secondary); }
+.banner-dismiss-form { display: inline; margin: 0 0 0 0.5rem; }
+.banner-dismiss {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.15rem;
+}
+.banner-dismiss:hover { color: var(--text-primary); }
 
 /* proof/artwork viewer */
 .art-frame {

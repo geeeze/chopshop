@@ -116,10 +116,15 @@ class DataHealthBannerTest < ActionDispatch::IntegrationTest
     # The clean job's debt is NOT named -- the banner is the audit, not a guess.
     refute_includes text, "candidates with no proof"
 
-    # One link, and it is the full picture rather than a per-gap list.
-    link = banner.at_css("a")
-    refute_nil link, "the banner links somewhere"
-    assert_equal "/audit", link["href"]
+    # The full audit link is still there, and each debt item now links to its
+    # own filtered id list rather than only the aggregate page.
+    links = banner.css("a").map { |a| a["href"] }
+    assert_includes links, "/audit", "the full audit link is present"
+    %w[jobs.missing_runner_stem jobs.missing_finished_at jobs.missing_source].each do |gap|
+      assert_includes links, "/audit?gap=#{gap}", "#{gap} links to its id list"
+    end
+    refute_includes links, "/audit?gap=candidates.no_proof",
+                   "coverage is not presented as debt"
   end
 
   test "the banner is app-wide, not one page's markup" do
@@ -135,31 +140,113 @@ class DataHealthBannerTest < ActionDispatch::IntegrationTest
 
   # -- fed by the audit ------------------------------------------------------
 
-  test "the banner is a projection of the report /audit renders" do
+  test "the banner is a projection of the report /audit renders, split by debt and coverage" do
     seed_debt
     report = AuditGaps.report
-    banner = AuditGaps.banner
+    data = AuditGaps.banner_data
 
-    refute_empty banner
-    # Every named check is a check in the report's own groups, with the SAME
-    # count and the SAME order -- a projection of one walk, not a second one.
-    expected = report[:groups].flat_map do |group|
-      group[:gaps].select { |_key, n| n.positive? }.map do |key, n|
-        check = AuditGaps::GAPS.find do |c|
-          "#{c[:group]}.#{c[:key]}" == "#{group[:key]}.#{key}"
+    expected = ->(debt) do
+      report[:groups].flat_map do |group|
+        checks = AuditGaps::GAPS.select { |c| c[:group].to_s == group[:key] }
+        checks.filter_map do |check|
+          n = group[:gaps][check[:key]]
+          next unless n&.positive?
+          is_coverage = AuditGaps.coverage_check?(check[:group], check[:key])
+          next unless debt ? !is_coverage : is_coverage
+          [check[:name], n]
         end
-        [check[:name], n]
       end
     end
-    assert_equal expected, banner
 
-    # The banner reads `report`: swap the report and the banner follows. An
-    # empty report is an empty banner, so the two cannot come apart. (This is
-    # the wiring pin -- the seeded-truth test above pins WHAT the banner says.)
+    refute_empty data[:debt]
+    assert_equal expected.call(true), data[:debt].map { |i| [i[:name], i[:n]] }
+    assert_equal expected.call(false), data[:coverage].map { |i| [i[:name], i[:n]] }
+
+    # The banner reads `report`: swap the report and both lists follow. An
+    # empty report is an empty banner, so the two cannot come apart.
     original = AuditGaps.method(:report)
     AuditGaps.define_singleton_method(:report) { { groups: [] } }
-    assert_empty AuditGaps.banner
+    assert_empty AuditGaps.banner_data[:debt]
+    assert_empty AuditGaps.banner_data[:coverage]
   ensure
     AuditGaps.define_singleton_method(:report, original)
+  end
+
+  test "coverage-only renders a neutral not-yet note, not data debt" do
+    project = Project.create!(name: "coverage-#{rand(1_000_000)}", is_test: false)
+    Job.create!(name: "uncost", state: "done", source_kind: "svg",
+                input_path: "/data/coverage.svg", stem: "coverage",
+                runner: "mock", runner_stem: "coverage",
+                finished_at: Time.current, project_id: project.id,
+                source_id: nil)
+    sign_in
+    get root_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :success
+
+    banner = Nokogiri::HTML(response.body).at_css("[data-health-banner]")
+    refute_nil banner, "coverage still deserves a banner"
+    text = banner.text.gsub(/\s+/, " ")
+    assert_includes text, "not yet"
+    refute_includes text, "data debt", "coverage is not debt"
+    assert_includes text, "projects with no sources (1)"
+    assert_includes text, "projects with no outputs (1)"
+  end
+
+  test "debt and coverage render as separate labels" do
+    project = Project.create!(name: "both-#{rand(1_000_000)}", is_test: false)
+    Job.create!(name: "broken", state: "done", source_kind: "svg",
+                input_path: "", stem: nil, runner: "mock",
+                runner_stem: nil, finished_at: nil,
+                project_id: project.id, source_id: nil)
+    sign_in
+    get root_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :success
+
+    text = Nokogiri::HTML(response.body).at_css("[data-health-banner]").text.gsub(/\s+/, " ")
+    assert_includes text, "data debt"
+    assert_includes text, "not yet"
+    assert_includes text, "jobs with no runner stem (1)"
+    assert_includes text, "projects with no outputs (1)"
+  end
+
+  test "the debt list is capped at three with a more link" do
+    Job.create!(name: "many", state: "done", source_kind: "svg",
+                input_path: "", stem: nil, runner: "mock",
+                runner_stem: nil, finished_at: nil,
+                project_id: nil, source_id: nil)
+    sign_in
+    get root_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :success
+
+    banner = Nokogiri::HTML(response.body).at_css("[data-health-banner]")
+    refute_nil banner
+    links = banner.css("a").map { |a| a["href"] }
+    assert_includes links, "/audit?gap=jobs.missing_runner_stem"
+    assert_includes links, "/audit?gap=jobs.missing_finished_at"
+    assert_includes links, "/audit?gap=jobs.missing_project"
+    refute_includes links, "/audit?gap=jobs.missing_source",
+                   "the fourth debt item is behind +N more, not inline"
+    assert_includes banner.text, "+1 more"
+  end
+
+  test "dismiss hides the banner for this session but leaves /audit intact" do
+    seed_debt
+    sign_in
+    get root_path, headers: { "User-Agent" => MODERN_UA }
+    assert Nokogiri::HTML(response.body).at_css("[data-health-banner]"),
+           "the banner is there before dismiss"
+
+    post dismiss_health_banner_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :redirect
+
+    get root_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :success
+    assert_nil Nokogiri::HTML(response.body).at_css("[data-health-banner]"),
+               "the banner is dismissed for this session"
+
+    get audit_path, headers: { "User-Agent" => MODERN_UA }
+    assert_response :success
+    assert_includes response.body, "jobs with no runner stem",
+                   "dismissing the banner does not hide the audit"
   end
 end
