@@ -157,6 +157,8 @@ Rails.application.routes.draw do
   # (#53): first frame, last frame, reference set, and the picked items' prompts
   # for the merge layer. Read-only; the form uses it to set its tiles.
   post   "scrapbook/video_pick",  to: "scrapbooks#video_pick",  as: :video_pick
+  # The picker modal's item list (id, name, thumbnail) for the run form (#53).
+  get    "scrapbook/picker",      to: "scrapbooks#picker",      as: :scrapbook_picker
 
   # The event log: the recorded human actions (stars, picks, deletes) a later
   # learned-ranker phase trains on. Read-only; the controller enforces the

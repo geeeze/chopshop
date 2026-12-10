@@ -514,6 +514,23 @@
           <input id="flux_source_item_ids" class="mono" value=""
                  placeholder="12, 15, 31 — first, last, then references" />
           <div class="hint">Picks 2+ scrapbook items: first, last, then references.</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="videoScrapOpen">Choose…</button>
+          <div id="videoScrapPicker" hidden class="popup-overlay">
+            <div class="popup" role="dialog" aria-label="Choose scrapbook frames">
+              <div class="popup-panel">
+                <div class="popup-head"><strong>Choose frames</strong>
+                  <button type="button" id="videoScrapClose" data-popup-close aria-label="Close">&times;</button></div>
+                <div class="popup-body">
+                  <div id="videoScrapGrid" class="scrap-grid"><p class="scrapbook-empty">Loading…</p></div>
+                </div>
+                <div class="popup-foot">
+                  <span id="videoScrapPick" class="mono">No frames picked</span>
+                  <button type="button" id="videoScrapUse" class="btn btn-primary btn-sm">Use these</button>
+                  <button type="button" id="videoScrapClear" class="btn btn-secondary btn-sm">Clear</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -4057,4 +4074,55 @@
     if (out.value) putPrompt(out.value, '');
   });
 })();
+</script>
+
+<script>
+  // The picker modal (#53): click a scrapbook item to append it to the ordered
+  // pick (first, last, then references); "Use these" writes the ids into the
+  // frame field, which the run spec carries as source_item_ids.
+  (function () {
+    var open = document.getElementById('videoScrapOpen');
+    if (!open) return;
+    var overlay = document.getElementById('videoScrapPicker');
+    var grid = document.getElementById('videoScrapGrid');
+    var pickLabel = document.getElementById('videoScrapPick');
+    var ids = [];
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function render() { pickLabel.textContent = ids.length ? ids.join(', ') : 'No frames picked'; }
+    function close() { overlay.hidden = true; }
+    open.addEventListener('click', function () {
+      ids = []; render();
+      grid.innerHTML = '<p class="scrapbook-empty">Loading…</p>';
+      overlay.hidden = false;
+      fetch('<%= scrapbook_picker_path %>', { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (items) {
+          if (!items.length) { grid.innerHTML = '<p class="scrapbook-empty">The scrapbook is empty.</p>'; return; }
+          grid.innerHTML = items.map(function (it) {
+            return '<button type="button" class="scrap-item" data-id="' + it.id + '" title="' + esc(it.name) + '">' +
+              '<img src="' + it.url + '" alt="" loading="lazy"><span>' + esc(it.name) + '</span></button>';
+          }).join('');
+        })
+        .catch(function () { grid.innerHTML = '<p class="scrapbook-empty">Could not load the scrapbook.</p>'; });
+    });
+    grid.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-id]');
+      if (!t) return;
+      var id = t.getAttribute('data-id');
+      var i = ids.indexOf(id);
+      if (i >= 0) ids.splice(i, 1); else ids.push(id);
+      render();
+    });
+    document.getElementById('videoScrapUse').addEventListener('click', function () {
+      if (!ids.length) return;
+      document.getElementById('flux_source_item_ids').value = ids.join(', ');
+      close();
+    });
+    document.getElementById('videoScrapClear').addEventListener('click', function () { ids = []; render(); });
+    document.getElementById('videoScrapClose').addEventListener('click', close);
+  })();
 </script>

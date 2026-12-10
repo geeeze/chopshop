@@ -208,6 +208,17 @@ class ScrapbooksController < ApplicationController
     }
   end
 
+  # The picker modal's item list (id, name, thumbnail) for the run form (#53).
+  # Read-only and owner-scoped like every scrapbook read; the file route serves
+  # the bytes, so this only names them.
+  def picker
+    items = ScrapbookItem.recent.limit(200).map do |it|
+      { id: it.id, name: it.name, kind: it.kind,
+        url: scrapbook_item_file_path(id: it.id) }
+    end
+    render json: items
+  end
+
   # Resolve a scrapbook multi-select into a video run's conditioning inputs
   # (#53): first frame, last frame, reference set, and the picked items' prompts
   # for the merge layer. The pick order is semantic (ends of the clip); a

@@ -56,6 +56,17 @@ class ScrapbookVideoPickTest < ActionDispatch::IntegrationTest
     assert_equal "one", body["source_prompts"][0]
   end
 
+  test "the picker lists the owner's items with a file url" do
+    a = item("a", "one")
+
+    get scrapbook_picker_path
+    assert_response :ok
+    entry = response.parsed_body.find { |i| i["id"] == a.id }
+    refute_nil entry, "the picked item is listed"
+    assert_equal "a", entry["name"]
+    assert_includes entry["url"], "scrapbook/#{a.id}/file"
+  end
+
   test "a single pick is refused with a readable reason" do
     a = item("solo", "solo prompt")
     post video_pick_path, params: { ids: [a.id] }
