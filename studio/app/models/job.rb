@@ -1265,6 +1265,18 @@ class Job < ActiveRecord::Base
     flux? && flux_mode == "video"
   end
 
+  # The stored CLIP for a video job (#52/#54), or nil. `run_video` writes the
+  # basename under spec.flux.rendered.file and the full path to input_path; the
+  # page needs the basename because upload_preview serves by name. Nil for
+  # anything that is not a finished video job, which is what keeps the player
+  # off every other record page.
+  def video_output_file
+    return nil unless flux_video?
+    rendered = flux_config["rendered"]
+    file = rendered.is_a?(Hash) ? rendered["file"] : nil
+    file.to_s.strip.presence
+  end
+
   # A plot job's request travels in the SPEC, exactly as a flux job's does: the
   # operation, the document it draws, and -- for a query -- the run records. The
   # rendered output is written back under the same block, so one record carries

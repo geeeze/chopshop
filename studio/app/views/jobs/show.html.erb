@@ -184,6 +184,30 @@
   </div>
 </div>
 
+<%# THE CLIP (#52/#54). A video job's deliverable is not a raster: there is no
+    source/inverse pair and nothing to trace, so the player sits at the top of
+    the body where the result belongs. `preload="metadata"` so opening a job
+    does not pull the whole file; the download link is the same bytes, and both
+    are served by the login-gated upload_preview route. %>
+<% if (video = @job.video_output_file) %>
+  <% video_url = upload_preview_jobs_path(name: video) %>
+  <section class="job-video" aria-label="Generated video">
+    <video class="job-video__player" controls preload="metadata"
+           src="<%= video_url %>" width="100%"></video>
+    <div class="job-video__meta">
+      <a class="btn btn-secondary btn-sm" href="<%= video_url %>"
+         download="<%= video %>">Download clip</a>
+      <span class="job-video__facts mono">
+        <% rendered = @job.flux_config["rendered"] || {} %>
+        <%= [rendered["model"], (rendered["duration_s"] ? "#{rendered['duration_s']}s" : nil),
+             rendered["fps"] ? "#{rendered['fps']} fps" : nil,
+             rendered["resolution"], rendered["aspect"],
+             Array(rendered["conditioning"]).join("+")].compact.join(" · ") %>
+      </span>
+    </div>
+  </section>
+<% end %>
+
 <%# The provenance notes the button above opens. Every row is a fact this job
     actually recorded; a row whose value is absent is rendered as "not recorded"
     rather than dropped, so the list never implies a provenance it does not have. %>

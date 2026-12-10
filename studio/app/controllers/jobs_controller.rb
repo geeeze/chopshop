@@ -542,7 +542,11 @@ class JobsController < ApplicationController
     return head :not_found unless path.file?
     send_file path, disposition: "inline",
               type: { ".png" => "image/png", ".jpg" => "image/jpeg",
-                      ".jpeg" => "image/jpeg", ".svg" => "image/svg+xml" }
+                      ".jpeg" => "image/jpeg", ".svg" => "image/svg+xml",
+                      # A video job's clip (#52/#54). Without these a browser
+                      # gets application/octet-stream and may fetch the whole
+                      # file before playing, or refuse to play at all.
+                      ".mp4" => "video/mp4", ".webm" => "video/webm" }
                     .fetch(File.extname(name).downcase, "application/octet-stream")
   end
 

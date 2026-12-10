@@ -3567,6 +3567,33 @@ table.candidates.proofs-tbl td:nth-child(2) {
      the candidates table beside it. 100% of the container, never more. */
   max-width: 100%;
 }
+
+/* THE CLIP (#52/#54). A video job's player sits at the top of the body: the
+   result, not lineage. The frame is black so letterboxing a 9:16 clip reads as
+   the frame rather than a gap, and the facts line stays tertiary. */
+.job-video {
+  margin: var(--space-md) 0 var(--space-lg);
+  max-width: 100%;
+}
+.job-video__player {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.job-video__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  margin-top: var(--space-sm);
+  flex-wrap: wrap;
+}
+.job-video__facts {
+  font-size: 0.75rem;
+  color: var(--text-tertiary, var(--muted));
+}
 /* The wide previews still span the column: a `.variations-grid` of 150px+ tiles
    shrunk to its content width would wrap itself against the right edge. The
    tile pair above them keeps the dock's own 78x54 size. */
