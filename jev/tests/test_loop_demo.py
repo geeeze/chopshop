@@ -985,6 +985,17 @@ def test_every_shipped_question_key_declares_a_reader():
             key: {"generic fold -> verdict.values"} for key in jev.MEME_QUESTIONS
         },
     }
+    # The image profile (#57) is a FILTER over the vocabularies above, not a new
+    # one: each key keeps exactly the readers its home profile declared, so the
+    # image path cannot quietly become a new decision path. Derived here from the
+    # sibling classifications rather than restated, for the same reason the
+    # profile itself is derived -- a second copy would drift.
+    expected_decisions["image-visibility"] = {
+        key: readers
+        for home in ("dataset-translation", "generation-slop")
+        for key, readers in expected_decisions[home].items()
+        if key in jev.IMAGE_QUESTIONS
+    }
 
     for profile_id, profile in jev.PROFILES.items():
         assert profile_id in expected_decisions, (

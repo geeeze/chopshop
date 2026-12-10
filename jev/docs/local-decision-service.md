@@ -280,6 +280,17 @@ request also pins `model: jev-1.14.0` instead of the `jev-latest` pointer,
 because danger-zone answers and formats may change between releases. A request
 with no assets is byte-identical to the three-key envelope, and a test pins that.
 
+`--image PATH` attaches the picture. It refuses unless the chosen profile's
+questions ALL declare `requires: [image_visible]` — the `image-visibility`
+profile is DERIVED by filtering the vocabularies for exactly those questions, so
+adding a question that needs pixels joins it automatically. Mixing image
+questions into a text request is refused rather than quietly performed: the
+release notes say every model performs worse on multimodality, and a multimodal
+answer must not drag down answers that were already calibrated. The image is
+validated against the API's limits (280–1568 px per side, 16 MiB, PNG/JPEG) and
+REFUSED with the limit named — `AssetRefused` — never resized, so "could not
+send" stays distinct from "never asked".
+
 ## When it misbehaves
 
 | symptom | most likely cause |

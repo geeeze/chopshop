@@ -58,6 +58,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -919,6 +920,38 @@ SLOP_QUESTIONS: dict[str, dict[str, Any]] = {
 }
 
 
+def _questions_requiring(*vocabularies: dict[str, dict[str, Any]],
+                         requirement: str = "image_visible") -> dict[str, dict[str, Any]]:
+    """Every question that declares it cannot be answered without ``requirement``.
+
+    DERIVED, never authored (issue #57). A question that says
+    ``requires: [image_visible]`` belongs in an image request, and one that does
+    not must never be in one -- so the issue's "do not mix image questions into
+    a text request" rule follows from this filter instead of from a hand-kept
+    list that could drift the day a question is added.
+
+    A name defined by two vocabularies is refused rather than silently
+    overwritten: the merge is only sound while the keys are distinct.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for vocabulary in vocabularies:
+        for name, question in vocabulary.items():
+            if requirement not in (question.get("requires") or []):
+                continue
+            if name in merged:
+                raise ValueError(
+                    f"two vocabularies both define {name!r}; the image profile "
+                    f"cannot merge them without losing one"
+                )
+            merged[name] = question
+    return merged
+
+
+# The four questions across this module that need pixels. Used by the
+# `image-visibility` profile and by `--image`, which refuses any profile that
+# would mix these with text questions.
+IMAGE_QUESTIONS = _questions_requiring(MEME_QUESTIONS, SLOP_QUESTIONS)
+
 PROFILES: dict[str, dict[str, Any]] = {
     "printability": {
         "id": "printability",
@@ -961,6 +994,23 @@ PROFILES: dict[str, dict[str, Any]] = {
         "projector": "artifact",
         "fold": "generic",
         "questions": SLOP_QUESTIONS,
+    },
+    "image-visibility": {
+        "id": "image-visibility",
+        "title": "The questions that need pixels, answered from the pixels",
+        "why": (
+            "The image half of the vocabularies above, and ONLY that half: every "
+            "question here declares `requires: [image_visible]`, so a request built "
+            "from this profile is the separate call issue #57 requires -- mixing "
+            "these into a text request drags down answers that were already "
+            "calibrated. Derived by filtering, not authored: a question added "
+            "elsewhere that declares it needs pixels joins automatically. Send it "
+            "with --image; without one the fold reports all four unevidenced, which "
+            "is the same admission the text profiles make."
+        ),
+        "projector": "artifact",
+        "fold": "generic",
+        "questions": IMAGE_QUESTIONS,
     },
 }
 
@@ -1368,6 +1418,69 @@ def asset_for(data: bytes, *, format: str = "png") -> dict[str, Any]:
     }
 
 
+# How the reference is written into a question. The service substitutes the
+# reference string with the image wherever it appears in request text, so the
+# token alone is the mechanism; the sentence around it is what makes a model
+# treat it as the picture under judgement rather than as prose.
+IMAGE_REFERENCE_SENTENCE = "Judge this from the attached image, referenced as {ref}."
+
+
+def image_asset(path: Path | str) -> tuple[str, dict[str, Any]]:
+    """(reference, asset) for a local PNG/JPEG, keyed by a fresh UUID.
+
+    A UUID per image per request, not a readable key: references are plain
+    find-and-replace on request text, so a key like `cat` also matches inside
+    `category`. The format comes from the extension and is cross-checked against
+    the bytes by asset_for, so a JPEG named `.png` is refused rather than sent.
+    """
+    path = Path(path)
+    suffix = path.suffix.lower().lstrip(".")
+    fmt = {"jpg": "jpg", "jpeg": "jpg", "png": "png"}.get(suffix)
+    if fmt is None:
+        raise ValueError(f"--image takes a PNG or JPEG, got {path.name!r}")
+    return str(uuid.uuid4()), asset_for(path.read_bytes(), format=fmt)
+
+
+def attach_image(request: dict[str, Any], reference: str) -> None:
+    """Write the reference where the picture belongs: the instructions of every
+    question that declared it needs one.
+
+    Only those questions are touched. A question that did not ask for pixels
+    must not receive a token it cannot act on, which is the same rule as the
+    profile-level "do not mix" check, applied at the question.
+    """
+    for question in request.get("questions", {}).values():
+        if "image_visible" not in (question.get("requires") or []):
+            continue
+        instructions = (question.get("instructions") or "").rstrip()
+        question["instructions"] = (
+            (instructions + " " if instructions else "")
+            + IMAGE_REFERENCE_SENTENCE.format(ref=reference)
+        )
+
+
+def assert_image_only(chosen: dict[str, Any]) -> None:
+    """Refuse --image on a profile that would mix image and text questions.
+
+    Issue #57 is explicit: send the text vocabulary to the local backend as
+    today, and image questions as a SEPARATE request, so a multimodal answer
+    cannot drag down answers that were already calibrated. Rather than trust a
+    caller to remember that, the mixing is refused here and the profile that
+    satisfies it is named.
+    """
+    mixed = sorted(
+        name for name, question in chosen["questions"].items()
+        if "image_visible" not in (question.get("requires") or [])
+    )
+    if mixed:
+        raise ValueError(
+            "--image needs a profile whose questions ALL require image_visible; "
+            f"{chosen['id']!r} also asks {mixed}, and mixing image questions into "
+            "a text request drags down answers that were already calibrated "
+            "(issue #57). Use --profile image-visibility."
+        )
+
+
 def _check_asset_references(request: dict[str, Any]) -> None:
     """An asset nobody references is a 400, and a reference with no asset is
     stale text. Both are caught here, before the request is paid for.
@@ -1751,6 +1864,12 @@ def main(argv: list[str] | None = None) -> int:
              f"(default {DEFAULT_CONFIDENCE_FLOOR}, env JEV_CONFIDENCE_FLOOR); "
              "advisory: it never changes an answer, only the note beside it")
     parser.add_argument("--dry-run", action="store_true", help="write the request envelope without calling Jev")
+    parser.add_argument(
+        "--image", type=Path, default=None,
+        help="attach a PNG/JPEG as the picture the image questions are judged on. "
+             "Requires a profile whose questions ALL require image_visible (e.g. "
+             "image-visibility): mixing image questions into a text request is "
+             "refused, because it drags down answers that were already calibrated")
     parser.add_argument("--optional", action="store_true", help="write status=skipped and exit 0 when no key or API call is available")
     parser.add_argument("--profile", default=DEFAULT_PROFILE,
                         help="which question-set TEMPLATE to ask: " + ", ".join(sorted(PROFILES))
@@ -1808,7 +1927,21 @@ def main(argv: list[str] | None = None) -> int:
         manifest = _read_json(args.manifest)
         state = (project_manifest(manifest) if chosen["projector"] == "manifest"
                  else project_artifact(manifest))
-        request = build_request(state, args.model, chosen["id"])
+        # The image path (issue #57). A picture can go anywhere text goes, so it
+        # rides the envelope as an asset and its reference is written into the
+        # instructions of the questions that declared they need pixels. The
+        # profile is checked FIRST: mixing image questions into a text request
+        # is refused rather than quietly performed.
+        assets: dict[str, Any] = {}
+        image_reference = None
+        if args.image is not None:
+            assert_image_only(chosen)
+            image_reference, asset = image_asset(args.image)
+            assets = {image_reference: asset}
+            state.setdefault("evidence", {})["image_visible"] = True
+        request = build_request(state, args.model, chosen["id"], assets=assets)
+        if image_reference:
+            attach_image(request, image_reference)
         output = args.output or default_output(args.manifest)
 
         if args.dry_run:

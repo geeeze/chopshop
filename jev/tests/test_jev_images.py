@@ -247,3 +247,97 @@ def test_the_same_question_is_answered_when_the_evidence_is_supplied():
     )
     assert verdict["values"]["modality"] == "a"
     assert "modality" not in verdict["unevidenced"]
+
+
+# -- the image profile and --image (issue #57) -------------------------------
+
+
+def test_the_image_profile_is_derived_by_filtering_not_authored():
+    expected = {
+        name for vocabulary in (jev.MEME_QUESTIONS, jev.SLOP_QUESTIONS, jev.QUESTIONS)
+        for name, question in vocabulary.items()
+        if "image_visible" in (question.get("requires") or [])
+    }
+    assert set(jev.IMAGE_QUESTIONS) == expected
+    assert expected, "the filter must actually select something, or the profile is empty"
+    for name, question in jev.IMAGE_QUESTIONS.items():
+        assert "image_visible" in (question.get("requires") or []), name
+
+
+def test_the_image_profile_exists_and_holds_only_image_questions():
+    chosen = jev.profile("image-visibility")
+    assert set(chosen["questions"]) == set(jev.IMAGE_QUESTIONS)
+    jev.assert_image_only(chosen)  # must not raise
+
+
+@pytest.mark.parametrize("name", ["printability", "dataset-translation", "generation-slop"])
+def test_attaching_an_image_to_a_mixed_profile_is_refused(name):
+    with pytest.raises(ValueError, match="calibrated"):
+        jev.assert_image_only(jev.profile(name))
+
+
+def test_attach_image_touches_only_the_questions_that_need_pixels():
+    request = {"questions": {
+        "looks": {"instructions": "Look.", "requires": ["image_visible"]},
+        "text": {"instructions": "Read the prompt."},
+    }}
+    jev.attach_image(request, "ref-1")
+    assert "ref-1" in request["questions"]["looks"]["instructions"]
+    assert request["questions"]["text"]["instructions"] == "Read the prompt."
+
+
+def _artifact(tmp_path):
+    path = tmp_path / "artifact.json"
+    path.write_text(json.dumps({"prompt": "a kite over a pier"}))
+    return path
+
+
+def test_a_dry_run_with_an_image_carries_the_asset_and_the_reference(tmp_path):
+    image = tmp_path / "frame.png"
+    image.write_bytes(GOOD)
+    out = tmp_path / "sidecar.json"
+
+    code = jev.main([str(_artifact(tmp_path)), "--profile", "image-visibility",
+                     "--image", str(image), "--dry-run", "--output", str(out)])
+    assert code == 0
+
+    request = json.loads(out.read_text())["request"]
+    assert request["model"] == "jev-1.14.0", "an image request pins the release"
+    assert len(request["assets"]) == 1
+    ref = next(iter(request["assets"]))
+    assert request["assets"][ref]["data_base64"].startswith("iVBOR")  # PNG prefix
+    # The reference is written where the picture belongs -- every image question.
+    for name, question in request["questions"].items():
+        assert ref in question["instructions"], name
+    # And the fold is told the evidence exists.
+    assert request["state"]["evidence"]["image_visible"] is True
+
+
+def test_a_dry_run_refuses_an_image_on_a_mixed_profile(tmp_path, capsys):
+    image = tmp_path / "frame.png"
+    image.write_bytes(GOOD)
+    code = jev.main([str(_artifact(tmp_path)), "--profile", "dataset-translation",
+                     "--image", str(image), "--dry-run",
+                     "--output", str(tmp_path / "o.json")])
+    assert code == 2
+    assert "calibrated" in capsys.readouterr().err
+
+
+def test_a_dry_run_refuses_an_image_the_api_would_reject(tmp_path, capsys):
+    image = tmp_path / "tiny.png"
+    image.write_bytes(png(100, 100))
+    code = jev.main([str(_artifact(tmp_path)), "--profile", "image-visibility",
+                     "--image", str(image), "--dry-run",
+                     "--output", str(tmp_path / "o.json")])
+    assert code == 2
+    assert "at least 280px" in capsys.readouterr().err
+
+
+def test_a_dry_run_refuses_a_non_image_file(tmp_path, capsys):
+    image = tmp_path / "frame.gif"
+    image.write_bytes(b"GIF89a")
+    code = jev.main([str(_artifact(tmp_path)), "--profile", "image-visibility",
+                     "--image", str(image), "--dry-run",
+                     "--output", str(tmp_path / "o.json")])
+    assert code == 2
+    assert "PNG or JPEG" in capsys.readouterr().err
