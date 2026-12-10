@@ -169,6 +169,12 @@ class PipelineConf
     # registry renders no control at all, and a fake entry to fill it would
     # publish unverified constraints. `spec.flux.video_model` is the key
     # the request carries meanwhile (the JSON page sets it by hand).
+    "flux_video_model" => {
+      kind: "flux", label: "Video model", spec_path: %w[flux video_model],
+      type: :enum, values: FluxConf::VIDEO_MODELS.keys, default: nil,
+      bound_source: "the registered entries in FluxConf::VIDEO_MODELS; an empty registry renders no control",
+      note: "The draft tier to use. Only registered models are offered; an unregistered key is refused before submit."
+    },
     "flux_video_duration" => {
       kind: "flux", label: "Video duration (s)", spec_path: %w[flux duration_s],
       type: :float, min: 0.5, max: 60.0, default: nil, step: 0.5,
@@ -413,14 +419,14 @@ class PipelineConf
     # stops at the stored clip. The prompt and the optional start image ride
     # the same flux fields every generate carries (the form's prompt box and
     # scrapbook reference pick); the conditioning words are derived from
-    # whether a reference is there. No video MODEL lever yet: none is
-    # registered (the draft-tier choice is the operator's), and the model
-    # key travels in spec.flux.video_model until the first entry lands.
+    # whether a reference is there. The model lever is bound over the
+    # registered entries, so the form offers only verified tiers and an
+    # unregistered key is refused before submit.
     "video_generate" => {
       label: "Video",
-      blurb: "One clip from a prompt and an optional start image. Stored, never traced. No video model is registered yet — see #52.",
+      blurb: "One clip from a prompt and an optional start image. Stored, never traced. Pick a registered model; only verified tiers are offered.",
       kind: "flux",
-      levers: %w[flux_video_duration flux_video_fps flux_video_aspect flux_video_resolution],
+      levers: %w[flux_video_model flux_video_duration flux_video_fps flux_video_aspect flux_video_resolution],
       overrides: {},
       spec: { "flux" => { "mode" => "video" } }
     },

@@ -27,7 +27,7 @@ def synthetic() -> VideoModelSpec:
     return VideoModelSpec(
         key="synthetic-draft",
         provider_model="vendor/synthetic-draft",
-        access_mode="serverless_api",
+        access_mode="self_hosted",
         price_class="draft",
         duration_cap_s=10.0,
         resolutions=("480p", "720p"),
@@ -175,7 +175,89 @@ def test_models_route_carries_the_video_registry(live, monkeypatch):
     req = urllib.request.Request(live + "/models")
     with urllib.request.urlopen(req, timeout=10) as resp:
         body = json.loads(resp.read())
-    assert body["video_models"][0]["key"] == "synthetic-draft"
-    assert body["video_models"][0]["conditioning"] == ["text", "img2vid"]
+    assert body["video_models"][0]["key"] == "ltx-2-3-fast-720p"
+    entry = [m for m in body["video_models"] if m["key"] == "synthetic-draft"]
+    assert len(entry) == 1
+    assert entry[0]["conditioning"] == ["text", "img2vid"]
     # The image registry is untouched by the new key.
     assert body["models"]
+
+
+def test_the_registered_ltx_entry_is_the_operator_tier():
+    spec = models.VIDEO_MODELS["ltx-2-3-fast-720p"]
+    assert spec.provider_model == "ltx-2-3-fast"
+    assert spec.access_mode == "serverless_api"
+    assert spec.price_class == "draft"
+    assert spec.duration_cap_s == 20.0
+    assert spec.resolutions == ("720p",)
+    assert spec.fps_allowed == (24, 25)
+    assert spec.aspects == ("16:9", "9:16")
+    assert spec.conditioning == ("text", "img2vid")
+
+
+def test_registered_ltx_entry_accepts_a_legal_request_and_refuses_the_rest():
+    spec = models.VIDEO_MODELS["ltx-2-3-fast-720p"]
+    assert validate_video_request(
+        spec, duration_s=20, fps=24, aspect="16:9", resolution="720p",
+        conditioning=("img2vid",)) == []
+    problems = validate_video_request(
+        spec, duration_s=21, fps=30, aspect="1:1", resolution="1080p",
+        conditioning=("first_last_frame",))
+    assert any("exceeds the 20.0s cap" in p for p in problems)
+    assert any("fps 30 is not offered" in p for p in problems)
+    assert any("aspect '1:1' is not offered" in p for p in problems)
+    assert any("resolution '1080p' is not offered" in p for p in problems)
+    assert any("does not offer conditioning 'first_last_frame'" in p for p in problems)
+
+
+def test_client_submits_image_to_video_and_downloads(monkeypatch):
+    from chopshop_flux.ltx import LtxClient
+
+    calls = []
+    client = LtxClient(api_key="k", base_url="https://ltx.test")
+    monkeypatch.setattr(
+        client, "_post_json",
+        lambda path, payload: calls.append((path, payload)) or {"id": "j1"})
+    monkeypatch.setattr(
+        client, "_get_json",
+        lambda path: {"status": "completed", "result": {"video_url": "https://cdn/v.mp4"}}
+        if path.endswith("/j1") else {"status": "running"})
+    monkeypatch.setattr(client, "_get_bytes", lambda url: b"video-bytes")
+
+    out = client.generate(prompt="p", image="data:image/png;base64,AA",
+                          duration_s=5, resolution="720p", fps=24,
+                          aspect="9:16")
+    assert out["bytes"] == b"video-bytes"
+    assert out["job_id"] == "j1"
+    path, payload = calls[0]
+    assert path == "/v2/image-to-video"
+    assert payload["image_uri"].startswith("data:")
+    assert payload["resolution"] == "720x1280"
+    assert payload["model"] == "ltx-2-3-fast"
+
+
+def test_client_refuses_without_a_key(monkeypatch):
+    from chopshop_flux.ltx import LtxClient, LtxError
+    monkeypatch.delenv("LTX_API_KEY", raising=False)
+    with pytest.raises(LtxError, match="LTX_API_KEY"):
+        LtxClient().generate(prompt="p")
+
+
+def test_video_generate_returns_a_file_for_the_registered_ltx_entry(live, monkeypatch):
+    import chopshop_flux.server as server
+
+    class Fake:
+        def generate(self, **kwargs):
+            return {"bytes": b"mp4-bytes", "job_id": "job-1",
+                    "endpoint": "text-to-video"}
+
+    monkeypatch.setattr(server, "LtxClient", Fake)
+    status, body = _call(live, "/video_generate", {
+        "model": "ltx-2-3-fast-720p", "prompt": "p", "duration_s": 5,
+        "fps": 24, "aspect": "16:9", "resolution": "720p",
+        "conditioning": ["img2vid"]})
+    assert status == 200
+    name = body["video"]["name"]
+    assert name.endswith(".mp4")
+    with urllib.request.urlopen(live + "/files/" + name) as resp:
+        assert resp.read() == b"mp4-bytes"
