@@ -1,7 +1,7 @@
 # Landing agent branches across the repo fleet
 
 How to take a batch of unmerged `agent/*` branches across the chopshop repos
-(svg, studio, jev, sui, bp, flux, <dataset-pool>) from "code to review and merge" to
+(svg, studio, jev, sui, bp, flux, dmpool) from "code to review and merge" to
 merged-on-`main`-and-verified. A vague ask like "there is chopshop code to
 review and merge" means exactly this workflow: find them, review them, land them.
 
@@ -13,7 +13,7 @@ Scope: `geeeze/console` is off-limits unless the user names it in this session â
 Survey every repo for branches ahead of `origin/main`:
 
 ```sh
-for r in chopshop-svg chopshop-studio chopshop-jev chopshop-sui chopshop-bp chopshop-flux <dataset-pool>; do
+for r in chopshop-svg chopshop-studio chopshop-jev chopshop-sui chopshop-bp chopshop-flux dmpool; do
   git -C "$r" fetch --all --prune -q
   git -C "$r" log --oneline origin/main..HEAD
   for b in $(git -C "$r" branch --format='%(refname:short)'); do

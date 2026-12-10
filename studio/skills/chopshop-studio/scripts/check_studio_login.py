@@ -11,8 +11,8 @@ password is never printed and never appears on a command line, so it never lands
 `ps` or shell history.
 
 Usage:
-    python3 check_studio_login.py                      # <test-handle> / ~/.hermes/.env
-    python3 check_studio_login.py --handle <disposable-handle>
+    python3 check_studio_login.py                      # unodos2 / ~/.hermes/.env
+    python3 check_studio_login.py --handle unodos3
     python3 check_studio_login.py --against /tmp/e2e_pw.txt   # a second opinion
 
 The `--against` file is the point when diagnosing a reset: if the env value is
@@ -32,11 +32,11 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("CHOPSHOP_BASE", "http://127.0.0.1:3001").rstrip("/")
-ENV_FILE = os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env"))
+ENV_FILE = os.path.expanduser("~/.hermes/.env")
 ENV_KEYS = {
-    "<operator-handle>": (os.environ.get("CHOPSHOP_STUDIO_ENV", os.path.expanduser("~/.chopshop-studio.env")), "CHOPSHOP_PASSWORD"),
-    "<test-handle>": (ENV_FILE, "CHOPSHOP_TEST_ACCOUNT_SECRET"),
-    "<disposable-handle>": (ENV_FILE, "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
+    "unodos": ("~/.chopshop-studio.env", "CHOPSHOP_PASSWORD"),
+    "unodos2": (ENV_FILE, "CHOPSHOP_TEST_ACCOUNT_SECRET"),
+    "unodos3": (ENV_FILE, "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
 }
 
 
@@ -105,7 +105,7 @@ def attempt(password):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--handle", default="<test-handle>", choices=sorted(ENV_KEYS))
+    ap.add_argument("--handle", default="unodos2", choices=sorted(ENV_KEYS))
     ap.add_argument("--against", help="a second file whose password should be REFUSED")
     args = ap.parse_args()
 

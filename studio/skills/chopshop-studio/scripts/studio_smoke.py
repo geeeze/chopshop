@@ -569,15 +569,15 @@ def read_password(args):
         line = sys.stdin.readline().strip()
         if line:
             return line
-    hermes_env = os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env"))
-    if os.path.exists(hermes_env):
-        with open(hermes_env) as f:
+    env = os.path.expanduser("~/.hermes/.env")
+    if os.path.exists(env):
+        with open(env) as f:
             for line in f:
                 if line.startswith("CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET="):
                     return line.split("=", 1)[1].strip().strip('"').strip("'")
     raise SystemExit(
         "no password: pass --password-file, set CHOPSHOP_SMOKE_PASSWORD, pipe it "
-        "on stdin, or put CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET in $CHOPSHOP_HERMES_ENV")
+        "on stdin, or put CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET in ~/.hermes/.env")
 
 
 def prune(studio, keep, current_run, dry=False):

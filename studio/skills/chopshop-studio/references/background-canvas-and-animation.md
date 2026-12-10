@@ -104,8 +104,8 @@ it produce the right value".
 ## A force-directed graph is animation code with the OPPOSITE lifetime contract
 
 The reference implementation studied for any graph work in this repo is
-`kbgraph.js` — a zero-dependency SVG force layout (local copy under `~/<reference-app>`,
-the <reference-app> tree fetched from <gpu-box>; served on <gpu-box>'s tailnet IP:3030). The
+`kbgraph.js` — a zero-dependency SVG force layout (local copy under `~/vatkb`,
+the vatican-kb tree fetched from <gpu-box>; served on <gpu-box>'s overlay IP:3030). The
 decorative particle field above may loop forever by design; a graph view must
 not. Rules that survive any adaptation:
 

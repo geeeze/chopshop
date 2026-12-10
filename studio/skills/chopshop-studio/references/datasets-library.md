@@ -1,7 +1,7 @@
 # The datasets library — prompt sources, corpora, mashups
 
 The DATASETS feature (prompt libraries, dataset draws, mashups) lives **in the
-studio**, not in `chopshop-flux` or `<dataset-pool>`. Before planning or promising
+studio**, not in `chopshop-flux` or `dmpool`. Before planning or promising
 anything in this area, read this file and check the live app — the foundation is
 built and populated.
 
@@ -14,7 +14,7 @@ Three different homes, and the split is deliberate:
 | Bulk corpora (DiffusionDB's 4 input files, incl. the 159MB zstd slice) | **<gpu-box>**, `~/datasets/<corpus>/` | build inputs, read once per ingest; documented in `~/datasets/README.md` with a `sync-to-vps.sh` that stages them onto the VPS just for an ingest, then removes them |
 | Ingested rows (`prompt_sources`, 60k DiffusionDB prompts, all topic-tagged) | **VPS production sqlite** (`storage/production.sqlite3`) | runtime data a page reads on every request — must be local to be fast. <gpu-box>'s rule: "if a page reads it on a request it is not a corpus" |
 | MET-Meme | **schema only** — `MemeVocabulary` (a pinned transcription of the annotation scheme), images/labels stay on Kaggle | never held data; the boundary is stated on the DATASETS page |
-| <dataset-pool> (<gpu-box> store) | holds NONE of the site datasets — its catalog is 538/MDN/GDD/HF only | <dataset-pool> was never the home for prompt corpora |
+| dmpool (<gpu-box> store) | holds NONE of the site datasets — its catalog is 538/MDN/GDD/HF only | dmpool was never the home for prompt corpora |
 
 Read the production row count without booting Rails:
 `python3 -c "import sqlite3; c=sqlite3.connect('storage/production.sqlite3'); print(c.execute('select count(*) from prompt_sources').fetchone())[0]"`
@@ -73,15 +73,15 @@ in `~/.chopshop-studio.env` (untracked), then `docker compose up -d`:
 
 ```
 CHOPSHOP_STUDIO_LMSTUDIO_URL=http://<tailnet-ip>:1234
-CHOPSHOP_STUDIO_LMSTUDIO_MODEL=<model-alias>
+CHOPSHOP_STUDIO_LMSTUDIO_MODEL=geenet-flash
 ```
 
-**`<model-alias>` is an LM Studio ALIAS + load identifier, not a model file — and
+**`geenet-flash` is an LM Studio ALIAS + load identifier, not a model file — and
 it only resolves while a model is LOADED under it.** It was `chopshop-flash`
 until the operator rebranded it. The legacy preset file
 `~/.lmstudio/config-presets/chopshop flash.preset.json` still declares
 `@local:chopshop-flash`, so **reloading FROM THAT PRESET resurrects the old, dead
-name** — load with an explicit `--identifier <model-alias>` instead. **Never
+name** — load with an explicit `--identifier geenet-flash` instead. **Never
 hard-code the checkpoint: the operator swaps the underlying weights (today a
 MiniCPM5-2B thinking-agentic GGUF) and the studio keeps calling the same alias.**
 Read the live one with `lms ps` (identifier, model file, residency, TTL); the
@@ -107,7 +107,7 @@ Consequences, all measured:
 - So the 10-minute TTL the operator wants (`--ttl 600`, freeing VRAM between
   mashups) means **a mashup filed more than 10 minutes after the last one fails
   with "No models loaded"** until something reloads it. Reload with:
-  `~/.lmstudio/bin/lms load "mradermacher/minicpm/minicpm5-2b-claude-fable5-1-thinking-agentic.i1-q6_k.gguf" --identifier <model-alias> --ttl 600 -y`
+  `~/.lmstudio/bin/lms load "mradermacher/minicpm/minicpm5-2b-claude-fable5-1-thinking-agentic.i1-q6_k.gguf" --identifier geenet-flash --ttl 600 -y`
   (`lms` lives at `~/.lmstudio/bin/lms`; `lms ps` shows the identifier and TTL).
 - The app sends its OWN system prompt and temperature, so the preset's copy of
   those is redundant for our calls — the identifier is load-state, not behaviour.
@@ -139,7 +139,7 @@ Consequences, all measured:
   the descriptors; it adds no new subject matter.
 - **Deterministic template combinator as the offline fallback** so batch
   production never hard-fails on the LLM being unreachable.
-- **Model**: `<model-alias>` (an LM Studio alias on <gpu-box>; the operator sets it,
+- **Model**: `geenet-flash` (an LM Studio alias on <gpu-box>; the operator sets it,
   so pin the alias, not the raw checkpoint id). A fast small model
   (~2B-class, MiniCPM5-2B thinking-agentic); good enough for synthesis at temp ~0.2.
 - **Temperature discipline**: keep the FIRST mashup at temp ~0.2 with a fixed
@@ -234,7 +234,7 @@ cd ~/chopshop/studio && set -a && . ~/.chopshop-studio.env && set +a \
   Run the suite on the HOST (ruby 3.3.8) — `RAILS_ENV=test bin/rails test`.
 - **Before planning any feature, grep the studio `app/` tree and the live
   production DB first.** A "new feature" that reads as absent from the service
-  repos (`flux`, `<dataset-pool>`) is often fully built in the app, and the plan names
+  repos (`flux`, `dmpool`) is often fully built in the app, and the plan names
   the wrong repo and the wrong seam. The tell: a feature request about prompts,
   datasets, or job filing whose grep of `app/models`, `app/controllers`,
   `lib/tasks` comes back with hits.
@@ -243,9 +243,9 @@ cd ~/chopshop/studio && set -a && . ~/.chopshop-studio.env && set +a \
   (retired, disabled). Its live DB is bind-mounted from the host, so probe it with
   sqlite3 directly — `~/chopshop-studio/storage/production.sqlite3` (`/app/storage`
   inside the container) — never `podman exec chopshop-app`.
-- <gpu-box> SSH is `ssh -p 22822 <gpu-handle>@<tailnet-ip>` (Tailnet; plain port 22
+- <gpu-box> SSH is `ssh -p 22822 <remote-user>@<overlay-ip>` (Overlay; plain port 22
   refuses). **mDNS names like `<gpu-box>.local` do NOT resolve from this agent host —
-  use the Tailnet IP for web ports too** (a probe of the `.local` name returns
+  use the Overlay IP for web ports too** (a probe of the `.local` name returns
   status 000, not a refusal, which reads like a dead service). When pulling a
   directory tree off <gpu-box>, `scp -r` can time out mid-copy leaving a partial
   tree; `rsync -a -e 'ssh -p 22822 …'` skips what already landed and is the

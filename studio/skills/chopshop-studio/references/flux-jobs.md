@@ -144,7 +144,7 @@ live process (`GET /health`) rather than from disk.
 The GPU box has NO NVIDIA card — the GPU is Radeon under ROCm (`rocm-smi`, not `nvidia-smi`, which
 does not exist there), and the card is SHARED with other tenants: LM Studio (`:1234`) can hold
 several models (a 27b alone eats most of the 17 GB), so a generation landing in that window OOMs.
-Diagnose in this order over `ssh <gpu-handle>@<tailnet-ip>` (BatchMode):
+Diagnose in this order over `ssh <remote-user>@<overlay-ip>` (BatchMode):
 1. `rocm-smi` — `VRAM%` near 99 with GPU% near 0 means a tenant is SQUATTING, not computing.
 2. Who holds it: iterate `/proc/*/fd` for `kfd`/`renderD128` holders and print each cmdline —
    owners have included the flux service itself (stale load) and LM Studio.

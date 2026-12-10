@@ -42,7 +42,7 @@ Pinned by `test/controllers/run_job_layout_test.rb`, which must keep asserting t
 
 Full design inventory: `references/ui-conventions.md`.
 
-Auth gating, template/generation verification, and <GPU box>/deploy verification (env-driven runners, upstream 403 vs Rails redirect, external service dependency checks): `references/auth-template-deploy-verification.md`.
+Auth gating, template/generation verification, and AM5/deploy verification (env-driven runners, upstream 403 vs Rails redirect, external service dependency checks): `references/auth-template-deploy-verification.md`.
 
 ### Modal action slot (scissor orb → new job)
 

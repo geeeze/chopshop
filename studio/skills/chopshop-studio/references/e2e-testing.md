@@ -1,7 +1,7 @@
 # E2E testing / demonstration of the studio, as a specific user
 
 The operator periodically asks to "run the e2e tests" and to SEE real outputs in a
-second user (usually `<test-handle>`): a source image traced, a generated image, the same
+second user (usually `unodos2`): a source image traced, a generated image, the same
 image steered through the pipeline in different directions, and distillation by
 prompt. This is a DEMONSTRATION, not a load test — a handful of jobs, low candidate
 caps, one at a time. Drive the live production app at `http://127.0.0.1:3001`; never
@@ -44,9 +44,9 @@ every host, so the loopback value works on the public domain:
 1. Log in over loopback with the urllib harness above and read the cookie value
    from the jar (`cj`). It is URL-encoded and carries the `Secure` flag.
 2. In the browser, `cdp('Network.setCookie', name='_chopshop_studio_session',
-   value=<the URL-encoded value>, domain='<public-host>', path='/',
+   value=<the URL-encoded value>, domain='chopshop.<public-host>', path='/',
    secure=True)`.
-3. `goto_url('https://<public-host>/...')` — the page is authenticated.
+3. `goto_url('https://chopshop.<public-host>/...')` — the page is authenticated.
 
 The cookie must be set with `secure=True` (the app's session cookie is Secure)
 and the value must stay URL-encoded exactly as the jar holds it. The browser
@@ -55,7 +55,7 @@ session is not persistent — re-inject after any reset.
 ## Submitting a job
 
 POST `/jobs` with a fresh CSRF from `/jobs/new`, fields:
-`job[name]`, `job[runner]` (label: `svg` for the pipeline, `flux`, `plot` — NOT `<old-label>`, which was renamed), `job[source_kind]` (`raster`), `job[input_path]` (absolute path to a file under `storage/uploads` — only uploads are honoured), `job[spec]` = `json.dumps(spec)`. Success is a 302 whose `Location` carries `/jobs/<id>`; some refusals are a 302 to the form with the reason in the flash, so judge by `Location` + the flash, not the status alone.
+`job[name]`, `job[runner]` (label: `svg` for the pipeline, `flux`, `plot` — NOT `geenet`, which was renamed), `job[source_kind]` (`raster`), `job[input_path]` (absolute path to a file under `storage/uploads` — only uploads are honoured), `job[spec]` = `json.dumps(spec)`. Success is a 302 whose `Location` carries `/jobs/<id>`; some refusals are a 302 to the form with the reason in the flash, so judge by `Location` + the flash, not the status alone.
 
 **A repeat run must name the project by ID, not by name.** `job[project_name]`
 CREATES a project, so the second job reusing a name is refused with
@@ -118,20 +118,20 @@ run. Report the restored counts (`jobs: N, projects: M`) rather than "cleaned up
 
 ## Test user + password
 
-**`<test-handle>` IS THE OPERATOR'S OWN ACCOUNT — NEVER RESET ITS PASSWORD.** The value is
+**`unodos2` IS THE OPERATOR'S OWN ACCOUNT — NEVER RESET ITS PASSWORD.** The value is
 `CHOPSHOP_TEST_ACCOUNT_SECRET` in `~/.hermes/.env`, the operator set it, and the driver
 scripts read it from there. A "reset the demo user to a fresh temp password first"
 step does not rotate a test fixture — it DESTROYS the operator's credential and draws
-"why is the <test-handle> password different than what i set it to and put into .env".
+"why is the unodos2 password different than what i set it to and put into .env".
 Measured: three silent resets in one day (the digest's `updated_at` moved each time),
 every one of them from an agent following this page. `E2E_PW_FILE` is an explicit
-override for a throwaway account only; nothing here needs it for `<test-handle>`.
-**`<disposable-handle>` IS THE THROWAWAY ONE.** "Reset the demo user" means
-`<disposable-handle>`, and only `<disposable-handle>` — the smoke account
+override for a throwaway account only; nothing here needs it for `unodos2`.
+**`unodos3` IS THE THROWAWAY ONE.** "Reset the demo user" means
+`unodos3`, and only `unodos3` — the smoke account
 (`CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET`). If a fresh random password is genuinely wanted,
 that is the account to use, and it is the only one.
 
-**`demo` and `<operator-handle>4` are purpose-built disposable smoke accounts.** Created for
+**`demo` and `unodos4` are purpose-built disposable smoke accounts.** Created for
 one-off `demo_smoke.sh` passes (handle + own password + owner scoping so their
 jobs are cleanly attributable and removable). Neither is the operator's and
 neither has an env-file secret — supply the password via
@@ -144,7 +144,7 @@ Read the credential without printing it (it stays out of argv, `ps`, and history
 ```bash
 set -a && . ~/.chopshop-studio.env && . ~/.hermes/.env && set +a
 RAILS_ENV=production bin/rails runner 'puts User.authenticate_by_password(ENV["CHOPSHOP_TEST_ACCOUNT_SECRET"])&.handle.inspect'
-# => "<test-handle>"   (a nil means the stored password is NOT the one in the env file
+# => "unodos2"   (a nil means the stored password is NOT the one in the env file
 #                 — REPORT it. Do NOT "fix" it by writing a new password:
 #                 that IS the incident.)
 ```
@@ -199,14 +199,14 @@ sh -n ~/.chopshop-studio.env   # silent = it parses
 sh -n ~/.hermes/.env
 ```
 
-Log in AS `<test-handle>` to see the outputs — per-user isolation means the `<operator-handle>` account
-cannot see `<test-handle>`'s jobs, so demonstrate and verify as the user the data belongs to,
+Log in AS `unodos2` to see the outputs — per-user isolation means the `unodos` account
+cannot see `unodos2`'s jobs, so demonstrate and verify as the user the data belongs to,
 and hand the operator the login + password in the report.
 
 ## The unattended check (`scripts/studio_smoke.py`)
 
 `scripts/studio_smoke.py` runs the same idea on a schedule, against a third account
-(`<disposable-handle>`), as a health check rather than a demonstration. Run it directly to prove
+(`unodos3`), as a health check rather than a demonstration. Run it directly to prove
 the whole surface end to end; the cron just calls it.
 
 ```bash
@@ -357,7 +357,7 @@ cd ~ && E2E_PW_FILE=/tmp/e2e_pw.txt \
 
 It also asserts ISOLATION rather than assuming it: each session's own jobs index
 must link to none of the other accounts' job ids, and a cross-account job page
-must answer 404 (measured: `<operator-handle>` opening `<test-handle>`'s job → 404). Every password
+must answer 404 (measured: `unodos` opening `unodos2`'s job → 404). Every password
 comes from the env files (`CHOPSHOP_PASSWORD`, `CHOPSHOP_TEST_ACCOUNT_SECRET`,
 `CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET`) — there is no reset step and none is needed.
 

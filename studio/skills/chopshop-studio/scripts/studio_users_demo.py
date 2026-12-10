@@ -6,16 +6,14 @@ identifiable in the job list (the operator rule: a test run's rows must say what
 set they belong to). The run id is stamped once, before the first submit.
 
 HOST-SPECIFIC (this box): base `http://127.0.0.1:3001`, the live studio; passwords
-from the studio env file (`~/.chopshop-studio.env`, or `$CHOPSHOP_STUDIO_ENV`) and the
-Hermes env file (`~/.hermes/.env`, or `$CHOPSHOP_HERMES_ENV`). Nothing is printed but states
+from `~/.chopshop-studio.env` (CHOPSHOP_PASSWORD for `unodos`) and `~/.hermes/.env`
+(CHOPSHOP_TEST_ACCOUNT_SECRET / CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET). Nothing is printed but states
 and sizes.
 
-NEVER RESET `<test-handle>`'s PASSWORD. It is the operator's own second account and its
-password lives in the Hermes env file; a "reset it to a temp file first" step burns the
-credential the operator set (done three times in one day, each time silently) and is the
-whole reason this script reads the .env value instead. `E2E_PW_FILE`, when set,
-OVERRIDES the .env value for a caller who deliberately made a throwaway — it is never the
-source of truth. `E2E_PW_FILE`, when set,
+NEVER RESET `unodos2`'s PASSWORD. It is the operator's own second account and its
+password lives in `~/.hermes/.env`; a "reset it to a temp file first" step burns the
+credential the operator set (done three times in one day, each time silently) and is
+the whole reason this script reads the .env value instead. `E2E_PW_FILE`, when set,
 OVERRIDES the .env value for a caller who deliberately made a throwaway — it is never
 the source of truth.
 
@@ -23,12 +21,10 @@ Every account gets its own cookie jar — the password IS the identity, so two
 accounts must never share a session. Isolation is asserted, not assumed: each
 account's jobs index must show NONE of another account's job ids.
 
-Passwords: `<operator-handle>` from the studio env file ($CHOPSHOP_STUDIO_ENV,
-default ~/.chopshop-studio.env) (CHOPSHOP_PASSWORD), `<test-handle>` from
-the Hermes env file ($CHOPSHOP_HERMES_ENV, default ~/.hermes/.env)
-(CHOPSHOP_TEST_ACCOUNT_SECRET / CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET). Nothing is printed but states
-it), `<disposable-handle>` from CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET (the disposable smoke account). An
-`E2E_PW_FILE` overrides `<test-handle>` for a throwaway account only. Nothing is printed but
+Passwords: `unodos` from ~/.chopshop-studio.env (CHOPSHOP_PASSWORD), `unodos2` from
+CHOPSHOP_TEST_ACCOUNT_SECRET in ~/.hermes/.env (the operator's own account — never reset
+it), `unodos3` from CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET (the disposable smoke account). An
+`E2E_PW_FILE` overrides `unodos2` for a throwaway account only. Nothing is printed but
 states and sizes.
 """
 
@@ -182,37 +178,34 @@ PASSWORDS = {}
 
 
 def load_passwords():
-    studio_env = os.environ.get("CHOPSHOP_STUDIO_ENV", os.path.expanduser("~/.chopshop-studio.env"))
-    hermes_env = os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env"))
-    for line in open(studio_env):
+    for line in open(os.path.expanduser("~/.chopshop-studio.env")):
         m = re.match(r'\s*(?:export\s+)?CHOPSHOP_PASSWORD\s*=\s*(.*)$', line)
         if m:
-            PASSWORDS["<operator-handle>"] = m.group(1).strip().strip('"').strip("'")
-    for key, handle in (("CHOPSHOP_TEST_ACCOUNT_SECRET", "<test-handle>"), ("CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET", "<disposable-handle>")):
-        for line in open(hermes_env):
+            PASSWORDS["unodos"] = m.group(1).strip().strip('"').strip("'")
+    for key, handle in (("CHOPSHOP_TEST_ACCOUNT_SECRET", "unodos2"), ("CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET", "unodos3")):
+        for line in open(os.path.expanduser("~/.hermes/.env")):
             m = re.match(r'\s*(?:export\s+)?' + key + r'\s*=\s*(.*)$', line)
             if m:
                 PASSWORDS[handle] = m.group(1).strip().strip('"').strip("'")
     # E2E_PW_FILE is an explicit override for a throwaway account, never a requirement:
-    # `<test-handle>` is the OPERATOR's account and its password is the one in the
-    # Hermes env file.
+    # `unodos2` is the OPERATOR's account and its password is the one in ~/.hermes/.env.
     path = os.environ.get("E2E_PW_FILE")
     if path and os.path.exists(path):
-        PASSWORDS["<test-handle>"] = open(path).read().strip()
+        PASSWORDS["unodos2"] = open(path).read().strip()
     else:
-        # The operator's OWN account: take its credential from the Hermes env
-        # file and never reset it (a reset destroys the value the operator set, and
-        # the driver scripts — including this one — read it from there).
-        for line in open(hermes_env):
+        # The operator's OWN account: take its credential from ~/.hermes/.env and
+        # never reset it (a reset destroys the value the operator set, and the
+        # driver scripts — including this one — read it from there).
+        for line in open(os.path.expanduser("~/.hermes/.env")):
             m = re.match(r'\s*(?:export\s+)?CHOPSHOP_TEST_ACCOUNT_SECRET\s*=\s*(.*)$', line)
             if m:
-                PASSWORDS["<test-handle>"] = m.group(1).strip().strip('"').strip("'")
+                PASSWORDS["unodos2"] = m.group(1).strip().strip('"').strip("'")
                 break
 
 
 def main():
     load_passwords()
-    missing = [h for h in ("<operator-handle>", "<test-handle>", "<disposable-handle>") if not PASSWORDS.get(h)]
+    missing = [h for h in ("unodos", "unodos2", "unodos3") if not PASSWORDS.get(h)]
     if missing:
         print(f"no password for: {', '.join(missing)}", file=sys.stderr)
         return 2
@@ -220,14 +213,14 @@ def main():
     # Each account runs ONE bp digest unless it has a real reason for a trace;
     # the jobs are named with the shared run id so the set is greppable.
     plan = {
-        "<operator-handle>":  ("bp", BP_DIGEST, None),
-        "<test-handle>": ("svg", TRACE, "trace"),
-        "<disposable-handle>": ("bp", BP_DIGEST, None),
+        "unodos":  ("bp", BP_DIGEST, None),
+        "unodos2": ("svg", TRACE, "trace"),
+        "unodos3": ("bp", BP_DIGEST, None),
     }
 
     sessions = {}
     report = []
-    for handle in ("<operator-handle>", "<test-handle>", "<disposable-handle>"):
+    for handle in ("unodos", "unodos2", "unodos3"):
         s = Session(handle, PASSWORDS[handle])
         ok, why = s.login()
         if not ok:
@@ -251,7 +244,7 @@ def main():
 
     print()
     results = []
-    for handle in ("<operator-handle>", "<test-handle>", "<disposable-handle>"):
+    for handle in ("unodos", "unodos2", "unodos3"):
         s = sessions.get(handle)
         if not s:
             continue

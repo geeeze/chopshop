@@ -346,6 +346,43 @@ TOP-LEVEL, like `job_template` does: `prompt_source`, `prompt_topic`,
 `tournament_source`, `tournament_prompt`, `tournament_entrants`,
 `tournament_seed`. Read them from `params[:…]`, not from `params.require(:job)`.
 
+## An inline hint over the self-check's limit fails the suite
+
+`HelpTipPagesTest#test_no_inline_hint_on_any_page_is_longer_than_one_line` fails
+when an inline `.hint` exceeds the self-check's one-line limit (60 characters).
+Long explanations belong in a `help_tip("key")` with a key in the help-tips
+table, not in a `.hint` div. **Rule:** keep every inline `.hint` at or under the
+limit and move the remainder into a help_tip; a form-control change that adds
+prose must be checked against that test before the suite is called green.
+
+## A picker that resolves a multi-select into ordered inputs
+
+When a form control lets the operator pick several items and the run must use
+them in a semantic order (first/last/references, not a bag), do not scatter the
+logic across the form, the controller, and the runner:
+
+- **One resolver, pure and order-preserving.** It takes the picked ids in pick
+  order and returns the ordered inputs plus any derived payloads (prompts, etc.).
+  It must not sort, drop an end, or reduce to a set. It refuses a short pick
+  with a named error instead of silently producing a degenerate input, and names
+  any missing id.
+- **Derived values come from recorded provenance, not inference.** A prompt for
+  a picked item is the prompt of the job that produced it when that job exists,
+  else the item's own name — a recorded default, not a model guess. The spec
+  records what was used so the source is auditable.
+- **The form round-trips through the one spec path.** The picker writes the same
+  contract the panels write (a field or a control the form already has), and
+  the restore path reads it back, so a restored contract cannot drop the pick. A
+  picker that posts its own JSON or builds a second spec is a second path that
+  will disagree.
+- **The runner consumes the resolver, not the raw ids**, and records the same
+  order in its facts, so the run's inputs and its recorded facts cannot drift.
+- **Test the resolver and the runner carry, not only that the control exists:**
+  assert the ordered frames/prompts reach the generation call and the stored
+  facts, and that a short pick is refused before anything is sent. A control
+  test that only asserts presence passes for a picker that silently sends one
+  item.
+
 ## The create path, in order
 
 1. Build `@job` + parse `job_spec`.

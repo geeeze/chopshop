@@ -23,7 +23,7 @@ chopshop-mock-runner ports: - "127.0.0.1:8790:8790"
 The studio runs in its OWN container, so `127.0.0.1` is the studio container,
 not the host: every local runner answers ECONNREFUSED no matter that the host
 can curl it fine. Flux is unaffected because it is not a published host port at
-all — it is a service on <gpu-box> reached over the tailnet.
+all — it is a service on <gpu-box> reached over the overlay.
 
 **Fix:** publish the port on the host's address on the studio's docker bridge,
 from each runner's UNTRACKED `docker-compose.override.yml`:
@@ -77,7 +77,7 @@ fails. The failure can be:
   Most often the loopback-publishing trap above; otherwise the service is down.
 - **Connection timed out** — firewall blocking, or the address is unreachable.
 - **DNS resolution failure** — the hostname in the URL does not resolve inside the
-  container (placeholder hostnames, missing Tailnet DNS).
+  container (placeholder hostnames, missing Overlay DNS).
 - **HTTP error response** — the service is up but returning an error (less common).
 
 ## 2. Check what is actually running AND where it is published
@@ -107,7 +107,7 @@ Each URL must use an address the studio CONTAINER can reach, not just the host:
 - **Local Docker services** (svg 8787, bp/plot 8796, mock 8790): the host's
   address on the studio's docker bridge (the gateway step 0 prints) — AND that
   port must be published there; pointing at it is not enough on its own.
-- **Remote services over Tailnet** (flux on <gpu-box> at 8795): the Tailnet IP
+- **Remote services over Overlay** (flux on <gpu-box> at 8795): the Overlay IP
   (e.g. `<tailnet-ip>`), which the container resolves and the host routes.
 - Do NOT use the host's public IP or the loopback: a container has no route to
   either.
@@ -144,15 +144,16 @@ connection times out. That is the wrong fix and it was followed once:
 
 Check `sudo ufw status` only to confirm you did not leave stray rules behind.
 
-## 6. For remote services (flux on <gpu-box>), verify over Tailnet
+## 6. For remote services (flux on the GPU box), verify over the overlay network
 
 ```bash
-tailnet status
-ssh -p 22822 <gpu-handle>@<tailnet-ip> 'systemctl --user status chopshop-flux'
-ssh -p 22822 <gpu-handle>@<tailnet-ip> 'ss -tlnp | grep 8795'
+# check the overlay network's status
+# (e.g. your mesh client's status command)
+ssh <remote-user>@<overlay-ip> 'systemctl --user status chopshop-flux'
+ssh <remote-user>@<overlay-ip> 'ss -tlnp | grep 8795'
 ```
 
-Flux must listen on the tailnet address (`<tailnet-ip>:8795`), not just
+Flux must listen on the overlay address (`<overlay-ip>:8795`), not just
 localhost, and the env must point at that address. Start it with
 `systemctl --user start chopshop-flux` if it is not running.
 
@@ -188,7 +189,7 @@ changes need the STUDIO recreated, not the runners.
 |---|---|---|
 | All local runners down, flux up | Runner ports published loopback-only; container cannot reach host 127.0.0.1 | Publish on the bridge gateway in each runner's override (step 0) |
 | mock down while its container is up | No `CHOPSHOP_RUNNER_MOCK_URL`; falls back to `RUNNER_DEFAULTS` loopback | Add the env var + publish 8790 |
-| All runners down | Env has unresolvable hostnames/IPs | Replace with the bridge address or a resolvable Tailnet name |
+| All runners down | Env has unresolvable hostnames/IPs | Replace with the bridge address or a resolvable Overlay name |
 | Connection timed out | Firewall, or an address the container cannot route | Recheck the address first; do NOT add ufw rules for the bridge |
 | A runner shows down only from the studio | Studio container and runner on different networks | Use the bridge gateway, not loopback |
 | DNS resolution failure | Placeholder/nonexistent hostname in env | Use an IP the container can route |

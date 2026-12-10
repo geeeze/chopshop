@@ -49,7 +49,7 @@ the change's RISKIEST decision explicitly and make the reviewer rule on it
 ## 5. Parent: land it
 - Inspect the diff yourself before trusting any child's "done".
 - Commit BARE on the branch — the repo config already carries the right identity
-  (`geeeze <156519592+geeeze@users.noreply.github.com>`); NEVER pass
+  (`<operator-handle> <numeric-id+<operator-handle>@users.noreply.github.com>`); NEVER pass
   `-c user.name=...`, which overrides it and mis-attributes the commit.
 - `git checkout main && git merge --ff-only <branch> && git push origin main`.
 - `docker compose build` (foreground) then `docker compose up -d` — the terminal

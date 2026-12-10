@@ -28,7 +28,7 @@ pipeline carries its own repo-owned skill. **Read the topic file named in the in
 below before working in that area** — only the standing rules under "Working agreements"
 are always-on; everything else is one file away, on purpose.
 
-Private demo at https://<public-host>: raster → traced SVG candidates, the operator picks one, and that pick is proved: proof PNG, print PDF, manifest. The pipeline never picks a winner. Rails 8.1 + Propshaft, dark glass Aether theme. Cloudflare (Full strict) → nginx :80/:443 → production Puma on 127.0.0.1:3001. App directory: `~/chopshop/studio` (compose file at the repo root, `~/chopshop`).
+Private demo at https://chopshop.geenet.work: raster → traced SVG candidates, the operator picks one, and that pick is proved: proof PNG, print PDF, manifest. The pipeline never picks a winner. Rails 8.1 + Propshaft, dark glass Aether theme. Cloudflare (Full strict) → nginx :80/:443 → production Puma on 127.0.0.1:3001. App directory: `~/chopshop/studio` (compose file at the repo root, `~/chopshop`).
 
 This is the **umbrella** skill for the whole Chopshop system except the public
 `chopshop-svg` repo (whose host-agnostic knowledge lives in that repo's own
@@ -50,7 +50,7 @@ the venv and conflict-resolution pitfalls — is in
 A comprehensive REVIEW sweep of the whole stack (the fan-out roles for live-stack
 QA, dropped-changes evaluation and reference-app mining; batch tracker filing;
 then the fix loops) is in `references/review-sweep.md`. Reference-app mining
-procedure (read-only backport from a named app like `~/<reference-app>/`) is in
+procedure (read-only backport from a named app like `~/vatkb/`) is in
 `references/reference-app-mining.md`.
 
 ## Working agreements (always-on)
@@ -60,7 +60,17 @@ procedure (read-only backport from a named app like `~/<reference-app>/`) is in
 - **Ship the smallest REVERSIBLE change, not the finished product.** The target is a working studio, not a professional-grade system at the outset: fewer, explained options beat a complete one, and a change the operator can undo by deleting one block beats a redesign he has to unpick. When a decision is low-stakes, make the small reversible improvement instead of asking him to choose between designs — and when he ignores a design question you asked while answering a different one, treat that as the answer. When something must be restructured, keep the old path reachable (hide, do not remove) so reverting is a deletion rather than a rewrite. Machinery that has to be fought to undo is what he pushes back on hardest.
 - **"Why can't I do X?" about a breakage he is HITTING is a request for a FIX, not a diagnosis.** Land the fix and verify it live in the same pass; a filed issue is not a deliverable, and he will come back with the same error still in front of him. If you genuinely cannot fix it now (no access, a decision only he can make), say which one you are doing — never quietly substitute a ticket for the fix. When the fault lives in another repo, fix it THERE and file the issue against the repo that OWNS the code, not the one where the symptom appeared: a bug visible in the studio but caused by a service or guard belongs on the service's tracker with the studio side noted as the reporter.
 - **Subagent scope guard**: when delegating QA (read-only dogfood), name the hard constraint explicitly (`NO repo/container/DB/storage writes`) and stop/re-steer any child that drifts into unrelated work (e.g. broad IP-scanning of unrelated hosts). A 44-minute off-scope subagent is a scope failure, not a verification win; the parent stops or re-focuses it rather than waiting passively.
-- **Direct, brief responses — no filler.** Match response length to question weight; one line for a one-line ask. No "Great question", no restating the request back, no replaying the process, no filler. This is the user's standing preference (documented in session 2026-10-21 review sweep).
+- **Direct, brief responses — no filler.**
+  Match response length to question weight; one line for a one-line ask. No "Great question", no restating the request back, no replaying the process, no filler. This is the user's standing preference (documented in session 2026-10-21 review sweep).
+- **Do not manufacture progress to avoid a blocker.** When the largest open
+  item is blocked on a decision only the user can make, do not chip increments
+  on an adjacent issue and report each as progress — that is stalling with
+  extra steps. State the blocker, the one decision that unblocks it, and stop
+  (or take the reversible path and record it as an assumption). A repeated
+  automated "continue" with no new ask is not a new instruction: give the
+  standing status once and wait for a concrete ask. If the user corrects you
+  for looping, name the pattern you are stopping — do not answer with another
+  incremental commit.
 - **When told DOCUMENT ONLY (no change): record findings and stop.** Filing is recording; committing to the tree is changing. Do not blend the two.
 - **Scope discipline: only repos/tasks explicitly named.** When the user names "chopshop- issues", do not expand to unrelated repos without confirmation.
 - **Under concurrent merges (changes landing mid-sweep): put subagents on the live/local stack FIRST and pull drops when they land** — never block the review waiting for an in-flight merge, and never force-merge (use `--ff-only`; stop and report if refused). The evaluator child is the single writer allowed to pull; the main checkout stays untouched while a coder holds it.
@@ -74,6 +84,12 @@ gate, the layout-instruction playbook, resolving a setting in one place — are 
 ## Where everything lives — read the topic file, do not re-derive
 
 Load the topic file; do not re-derive these from memory.
+
+### Consolidated procedures (2026-11-12)
+- `references/runner-kind-addition.md` — adding a runner kind (former
+  chopshop-studio-runner-kind skill).
+- `references/ui-verification-sweep.md` — the full UI verification sweep
+  (former chopshop-studio-ui-verification skill).
 
 ### Design and vocabulary
 - `references/design-and-vocabulary.md` — **moved out of this file**: the BP action and sequences, who-owns-what (the metrics-engine boundary), the operator vocabulary (candidates/jobs/PROOFS), and the auth model.
@@ -168,7 +184,7 @@ dedicated-fieldset pattern (window-scoped hooks + `showKind` ownership) and why
 
 ### Verification and probes
 - `references/verification-and-probes.md` — **moved out of this file**: checks that cannot fail, the render-and-walk-the-DOM shortcut, the ERB compile limits, Nokogiri selector gotchas.
-- `references/e2e-testing.md` — driving the app end-to-end as a specific user (<test-handle>): the python-urllib login/session harness, job-submit fields and spec shapes, polling to done, the `upload_preview/:name` route gotcha, **a live bash smoke pass over the whole stack** (the `/login` CSRF token, the `--data-urlencode` one-field trap, the `job[spec]={...}` brace trap, the bp `input_path` bug, id-from-`Location`), and the credential rule (**`<test-handle>` is the OPERATOR's account and its password is never reset — `<disposable-handle>` is the disposable one**). Read before "run the e2e tests". Proves a credential is the live one: `scripts/check_studio_login.py`.
+- `references/e2e-testing.md` — driving the app end-to-end as a specific user (unodos2): the python-urllib login/session harness, job-submit fields and spec shapes, polling to done, the `upload_preview/:name` route gotcha, **a live bash smoke pass over the whole stack** (the `/login` CSRF token, the `--data-urlencode` one-field trap, the `job[spec]={...}` brace trap, the bp `input_path` bug, id-from-`Location`), and the credential rule (**`unodos2` is the OPERATOR's account and its password is never reset — `unodos3` is the disposable one**). Read before "run the e2e tests". Proves a credential is the live one: `scripts/check_studio_login.py`.
 - `references/browser-interaction-verification.md` — verifying a gesture, button or JS
   state in a real browser: **a delegated handler's throw is SILENT** (collect
   `window.onerror` + `unhandledrejection`), assert the app's OWN side effect rather than
@@ -187,12 +203,12 @@ dedicated-fieldset pattern (window-scoped hooks + `showKind` ownership) and why
 ### Datasets and the pipeline
 - `references/datasets-library.md` — **read before planning or promising any
   DATASETS feature.** The prompt-source library (DiffusionDB/MET-Meme) lives
-  HERE, not in flux/<dataset-pool>: where each piece of the data lives (corpus on <gpu-box>,
+  HERE, not in flux/dmpool: where each piece of the data lives (corpus on am5,
   rows in the VPS sqlite, MET-Meme schema-only), what is already built
   (`PromptSource`, ingest, single-job dataset draw), the real gap (batch /
   mashup / curated views), the mashup design (LM Studio strict-JSON, N≥1,
   template fallback), how to test the mashup LIVE, and the pitfalls (grep the app tree first, no podman on
-  the VPS, <gpu-box> is ssh -p 22822).
+  the VPS, am5 is ssh -p 22822).
 - `references/dataset-derivation-rules.md` — **moved out of this file**: never emit a silent duplicate variant, not-applicable vs broken in an all-or-nothing stage, verify at the deliverable.
 - `references/front-pipeline-dev.md`, `references/pipeline-notes.md` — the
   tracing side and its packaging/opt-in rule.
@@ -207,7 +223,7 @@ dedicated-fieldset pattern (window-scoped hooks + `showKind` ownership) and why
   before syncing, and the "is there abandoned plugin work here" recon (with the
   upstream-checkout noise that makes a no look like a yes), plus VETTING A NEWLY
   CLONED repo for adoption (metadata → suite → real CLI on an out-of-clone store →
-  defects with evidence) and the `<dataset-pool>` entry.
+  defects with evidence) and the `dmpool` entry.
 - `references/repo-hygiene-audit.md` — the duplication audit (duplicate/divergent agent files, skills,
   redundant docs) **and the visibility audit**: scan TRACKED files not the working tree, scan history
   and commit METADATA for a public repo, verify a green `--check` actually compares something, and file

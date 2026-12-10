@@ -68,7 +68,7 @@ learned from a real reading:
 ## The GPU is SHARED, and measuring it from another host
 
 - **Another tenant holds the card most of the time**: an LM Studio `llama-server`
-  (measured: 14.7 GB of 15.9 GB VRAM). <operator-handle> set it to unload after 10 minutes
+  (measured: 14.7 GB of 15.9 GB VRAM). unodos set it to unload after 10 minutes
   idle, so a "CUDA out of memory" on a flux load is usually a STATE to wait out,
   not a bug — and `GET /health` reports `vram_free_gb` the whole time. Do NOT
   unload anyone else's model to free the card.
@@ -76,7 +76,7 @@ learned from a real reading:
   (default 5.0 — one offload stage, not the whole model) and answers
   **`503 gpu_busy`**, naming the holder when `CHOPSHOP_FLUX_LMSTUDIO_URL` is set. In
   a chained job that surfaces as step N failed — one failed step, not a broken run.
-- **To measure a candidate, drive the GPU box over the tailnet** — the card is
+- **To measure a candidate, drive the GPU box over the overlay** — the card is
   there, not on the host running the agent. Read the service's own environment
   rather than guessing the interpreter: `systemctl --user show
   chopshop-flux.service -p Environment --value` yields the GPU venv python and

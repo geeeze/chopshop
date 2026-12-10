@@ -85,7 +85,7 @@ path (the scratch dir prunes) before summarising.
   names the target SURFACE (e.g. `datasets/_surface.html.erb`), the observed kb
   refinement, and the smallest-reversible-change first step (revert = delete one
   block or restore the old path). Read-only over ssh when the app is remote; when
-  the source is local (`~/<reference-app>/`), verify buildability (`bundle install`, `podman`
+  the source is local (`~/vatkb/`), verify buildability (`bundle install`, `podman`
   availability) and whether remote services are needed (kb-app needs none; only
   rubygems.org for the gem install).
 - A reviewer's CHANGES-REQUIRED verdict is two lists: what the change must fix

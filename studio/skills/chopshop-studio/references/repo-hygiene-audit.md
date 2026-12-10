@@ -134,7 +134,7 @@ Four independent surfaces. The FIRST one is what keeps the other three from bein
    (`git ls-files <path>`) and read the ignore rule (`git check-ignore -v <path>`). An untracked file
    full of host paths is a finding to NOTE, never headline.
 2. **Scan history, not just HEAD.** `git log --all --oneline -S"<literal>" --pickaxe-regex` per
-   host-shaped pattern (domain, tailnet and RFC1918 ranges, box nicknames, private-script filenames,
+   host-shaped pattern (domain, overlay and RFC1918 ranges, box nicknames, private-script filenames,
    `-----BEGIN`, `ghp_`/`github_pat_`, the secret env-var names). A fact deleted from HEAD is still
    published, which is how a `/health` host label was found in a public repo's history. Include the
    `assert "<host>" not in source` form: the guard that BANS a literal contains the literal.

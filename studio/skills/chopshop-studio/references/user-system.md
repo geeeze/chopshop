@@ -28,7 +28,7 @@ no directory, no LDAP. Each user's password gates access to their own data.
 `authenticate` sets `session[:user_id] = user.id` on a match, else 401 and writes
 `log/chopshop-auth.log` (fail2ban-parsed); `logout` resets the session. The old `session[:authed]` boolean and `gate_password`/`gate_disabled?` helpers are gone.
 `CHOPSHOP_PASSWORD` is no longer read — the operator's original password was migrated
-unchanged into the `users` table as `<operator-handle>`, so their regular login still works.
+unchanged into the `users` table as `unodos`, so their regular login still works.
 
 ## Queue safety
 
@@ -39,22 +39,22 @@ queue cap per-user. `JobsController#enqueue_run` therefore counts
 ## Adding a user
 
 **Adding a user ADDS a new handle — never overwrite an existing user's password.**
-The operator's regular password was migrated unchanged into `<operator-handle>`; when they ask to
-"add another", create a NEW handle (e.g. `<test-handle>`) with the new password and leave
-`<operator-handle>`'s password untouched. Re-seeding `<operator-handle>` with the newcomer's password reads as
+The operator's regular password was migrated unchanged into `unodos`; when they ask to
+"add another", create a NEW handle (e.g. `unodos2`) with the new password and leave
+`unodos`'s password untouched. Re-seeding `unodos` with the newcomer's password reads as
 "you deleted my password" and draws a hard correction.
 
 `cd ~/chopshop/studio && RAILS_ENV=production bin/rails 'users:add[handle,password]'`
 (or `bin/rails runner 'User.create!(handle: "x", password: "y")'`). List handles:
 `bin/rails users:list`.
 
-**Account roles — do not confuse them.** `<operator-handle>` is the operator's migrated
-account (password from `CHOPSHOP_PASSWORD`, never reset). `<test-handle>` is the
-operator's own for live demos (secret in `CHOPSHOP_TEST_ACCOUNT_SECRET`). `<disposable-handle>` is
-the throwaway smoke account. `demo` and `<operator-handle>4` are purpose-built disposable
+**Account roles — do not confuse them.** `unodos` is the operator's migrated
+account (password from `CHOPSHOP_PASSWORD`, never reset). `unodos2` is the
+operator's own for live demos (secret in `CHOPSHOP_TEST_ACCOUNT_SECRET`). `unodos3` is
+the throwaway smoke account. `demo` and `unodos4` are purpose-built disposable
 accounts created for one-off smoke passes — safe to recreate, no env-file secret.
-Adding a user ADDS a handle; "reset the demo user" only ever means `<disposable-handle>`, and
-only `<disposable-handle>`.
+Adding a user ADDS a handle; "reset the demo user" only ever means `unodos3`, and
+only `unodos3`.
 
 ## Schema + migration
 
@@ -63,7 +63,7 @@ The repo carries BOTH `db/schema.rb` and `db/migrate/` (9 migrations as of
 so a DB built from either source converges. An idempotent `bin/rails runner`
 script still works for a hand-repair (`create_table "users" unless table_exists?`,
 `add_column :owner unless column_exists?`, backfill
-`where(owner: nil).update_all(owner: "<operator-handle>")`), but for a schema change the
+`where(owner: nil).update_all(owner: "unodos")`), but for a schema change the
 migration is the artifact — and it must be applied to production BEFORE the
 restart (`RAILS_ENV=production bin/rails db:migrate`), or the live app 500s on a
 column the code already reads. Never `db:schema:load` against the live file

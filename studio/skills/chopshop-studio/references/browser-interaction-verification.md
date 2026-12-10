@@ -147,9 +147,9 @@ inject the Rails session cookie into the browser via CDP instead of logging in:
    `_chopshop_studio_session` cookie from the jar). The value is URL-encoded and
    the cookie is `Secure`.
 2. `cdp('Network.setCookie', name='_chopshop_studio_session', value=<url-encoded>,
-   domain='<public-host>', path='/', secure=True)` — the domain must be the
+   domain='chopshop.<public-host>', path='/', secure=True)` — the domain must be the
    PUBLIC host, not 127.0.0.1, or the browser will not send it.
-3. `goto_url('https://<public-host>/projects/1')` — the page is now
+3. `goto_url('https://chopshop.<public-host>/projects/1')` — the page is now
    authenticated.
 
 The cookie is the same signed/encrypted session regardless of which hostname

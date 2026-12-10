@@ -10,7 +10,7 @@ from an env file and never printed or passed on a command line.
 
 Usage:
     python3 authenticated_probe.py /jobs/461/download /audit /audit.json
-    python3 authenticated_probe.py --handle <test-handle> /projects/14
+    python3 authenticated_probe.py --handle unodos2 /projects/14
 
 Per path it prints: HTTP status, byte count, and whatever fact decides the
 question — 7z magic for archives, flash-alert text for redirect landings,
@@ -21,8 +21,8 @@ import argparse, http.cookiejar, os, re, sys, urllib.error, urllib.parse, urllib
 
 BASE = os.environ.get("CHOPSHOP_BASE", "http://127.0.0.1:3001").rstrip("/")
 ENV_KEYS = {
-    "<test-handle>": (os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env")), "CHOPSHOP_TEST_ACCOUNT_SECRET"),
-    "<disposable-handle>": (os.environ.get("CHOPSHOP_HERMES_ENV", os.path.expanduser("~/.hermes/.env")), "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
+    "unodos2": ("~/.hermes/.env", "CHOPSHOP_TEST_ACCOUNT_SECRET"),
+    "unodos3": ("~/.hermes/.env", "CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET"),
 }
 MAGIC_7Z = b"7z\xbc\xaf\x27\x1c"
 
@@ -82,7 +82,7 @@ def classify(body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--handle", default="<disposable-handle>", choices=sorted(ENV_KEYS))
+    ap.add_argument("--handle", default="unodos3", choices=sorted(ENV_KEYS))
     ap.add_argument("paths", nargs="+")
     args = ap.parse_args()
     op = login(args.handle)

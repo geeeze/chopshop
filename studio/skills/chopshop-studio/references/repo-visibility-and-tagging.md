@@ -45,7 +45,7 @@ skill was retired; with an empty list the `for name in GENERATED:` loop in `main
 ran, so `drift`/`missing`/`refused` stayed 0 and `./sync-skills --check` **exited 0 by
 construction** — it compared nothing while the published tree drifted (measured 2026-09-29:
 17 files differed, 11 existed only on disk, 0 only in the repo, and the repo copy still
-instructed a `<test-handle>` password reset long after the disk copy was corrected). That is
+instructed a `unodos2` password reset long after the disk copy was corrected). That is
 chopshop-studio issue #15, fixed by repopulating the list: the disk skill at
 `~/.hermes/skills/software-development/chopshop-studio` is the source of truth, `GENERATED`
 names it, and `--check` now compares and can fail. What follows is the mechanism it runs:
@@ -85,7 +85,7 @@ Generation therefore has two passes, in this order, and the order matters:
    this-box facts that must not travel.
 
 **Ordering in `REDACTIONS` is load-bearing**, because they are sequential plain
-replacements: `~` must precede `<operator-handle>` (or the home path becomes
+replacements: `~` must precede `unodos` (or the home path becomes
 `/home/<handle>`), and `chopshop.<domain>` must precede `<domain>`.
 `127.0.0.1`/`0.0.0.0` are deliberately NOT redacted — loopback is not a location.
 A user HANDLE becomes a visibly-fake placeholder rather than prose, so
@@ -97,7 +97,7 @@ file is also scanned by `LEAK_GUARDS` and a hit REFUSES the publish — nothing
 written for that skill, non-zero exit, whichever mode is running. That makes a
 green `--check` mean "published copy is current AND carries no host facts".
 State the guard's own limit next to it rather than overselling it: it catches
-host-SHAPED facts (domains, handles, home paths, tailnet and RFC1918 addresses),
+host-SHAPED facts (domains, handles, home paths, overlay and RFC1918 addresses),
 and an ARBITRARY new hostname it has never been told about still needs a
 `REDACTIONS` entry — no regex tells a fresh hostname from the word `nginx`.
 Verify the guard by injecting a novel private address into a reference file and

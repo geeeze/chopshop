@@ -16,7 +16,7 @@ LAYAA as "an option to keep alongside TypeSafe".
 
 | thing | value |
 |---|---|
-| `JEV_ENDPOINT` | `http://<tailnet-ip>:8797/v1/systemone` (<gpu-box>, over the tailnet) |
+| `JEV_ENDPOINT` | `http://<tailnet-ip>:8797/v1/systemone` (<gpu-box>, over the overlay) |
 | `JEV_MODEL` | **`typed-decisions`** — required |
 | service | systemd user unit `chopshop-laya.service` on <gpu-box>, code at `~/laya/` |
 | health | `GET /health` lists the LOADED models + device; `GET /` and `/v1/models` 404 by design |
