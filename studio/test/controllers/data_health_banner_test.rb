@@ -50,12 +50,13 @@ class DataHealthBannerTest < ActionDispatch::IntegrationTest
   end
 
   # A THIN job on top of the clean one: settled with no runner stem, no finish
-  # stamp and no source -- three gaps the banner must name. Its project is the
-  # clean one, so the project-level checks stay satisfied.
+  # stamp and no source (blank input_path, no Source row) -- three gaps the
+  # banner must name. Its project is the clean one, so the project-level checks
+  # stay satisfied.
   def seed_debt
     project = seed_clean
     Job.create!(name: "thin", state: "done", source_kind: "svg",
-                input_path: "/data/thin.svg", stem: "thin", runner: "mock",
+                input_path: "", stem: "thin", runner: "mock",
                 runner_stem: nil, finished_at: nil, project_id: project.id,
                 source_id: nil)
     project
