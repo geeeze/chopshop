@@ -118,7 +118,7 @@ run. Report the restored counts (`jobs: N, projects: M`) rather than "cleaned up
 
 ## Test user + password
 
-**`unodos2` IS THE OPERATOR'S OWN ACCOUNT — NEVER RESET ITS PASSWORD.** The value is
+**`<test-handle>` IS THE OPERATOR'S OWN ACCOUNT — NEVER RESET ITS PASSWORD.** The value is
 `CHOPSHOP_TEST_ACCOUNT_SECRET` in `~/.hermes/.env`, the operator set it, and the driver
 scripts read it from there. A "reset the demo user to a fresh temp password first"
 step does not rotate a test fixture — it DESTROYS the operator's credential and draws
@@ -126,8 +126,8 @@ step does not rotate a test fixture — it DESTROYS the operator's credential an
 Measured: three silent resets in one day (the digest's `updated_at` moved each time),
 every one of them from an agent following this page. `E2E_PW_FILE` is an explicit
 override for a throwaway account only; nothing here needs it for `unodos2`.
-**`unodos3` IS THE THROWAWAY ONE.** "Reset the demo user" means
-`unodos3`, and only `unodos3` — the smoke account
+**`<disposable-handle>` IS THE THROWAWAY ONE.** "Reset the demo user" means
+`<disposable-handle>`, and only `<disposable-handle>` — the smoke account
 (`CHOPSHOP_DISPOSABLE_ACCOUNT_SECRET`). If a fresh random password is genuinely wanted,
 that is the account to use, and it is the only one.
 
