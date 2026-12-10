@@ -28,12 +28,24 @@ require "open3"
 #      as a SKIP with the reason where one field is. The one thing it must never
 #      do is treat "I could not read this" as "this agrees".
 #
-# The checkout path comes from CHOPSHOP_FLUX_REPO (the local sibling as the
-# default). The path belongs in the TEST, never in app/: the studio's code stays
-# host-agnostic, and a test is where "the box this runs on has a sibling
-# checkout" is allowed to be assumed — with a skip when it does not.
+# The checkout path comes from CHOPSHOP_FLUX_REPO. Failing that, the standalone
+# sibling at ~/chopshop-flux, then the MONOREPO sibling at ../flux beside studio/
+# (issue #63). That last fallback matters: in the monorepo both trees are on
+# disk, so without it a default `bin/rails test` compared nothing and skipped —
+# drift in the studio's mirror was invisible on exactly the checkout where both
+# sides live. In the studio's own container neither path exists and the test
+# skips with a reason, which is still correct. The path belongs in the TEST,
+# never in app/: the studio's code stays host-agnostic.
 class FluxRepoParityTest < ActiveSupport::TestCase
-  FLUX_REPO = ENV.fetch("CHOPSHOP_FLUX_REPO", File.expand_path("~/chopshop-flux")).freeze
+  FLUX_REPO = ENV.fetch("CHOPSHOP_FLUX_REPO") do
+    standalone = File.expand_path("~/chopshop-flux")
+    monorepo = File.expand_path("../../../flux", __dir__)
+    if File.directory?(File.join(standalone, "chopshop_flux"))
+      standalone
+    else
+      monorepo
+    end
+  end.freeze
 
   # The fields each registry is compared on. Everything the service REPORTS
   # about an entry and the studio claims, minus the two things the two files word
@@ -58,7 +70,7 @@ class FluxRepoParityTest < ActiveSupport::TestCase
   # compared. (They were once in this list, which made every entry unreadable
   # from the sibling and skipped the whole comparison — issue #60.)
   MODEL_FIELDS = %w[repo_id params_b layout licence commercial_ok vram_gb repo_bytes
-                    default_steps default_guidance distilled gated
+                    default_steps steps_allowed default_guidance distilled gated
                     negative_prompt default_negative_prompt img2img_strength
                     guidance_embedded resolution_binning multi_reference
                     dim_multiple min_dim max_pixels].freeze

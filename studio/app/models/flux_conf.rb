@@ -90,6 +90,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 4,
+      "steps_allowed" => nil,
       "default_guidance" => 1.0,
       "distilled" => true,
       "gated" => false,
@@ -144,6 +145,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 28,
+      "steps_allowed" => nil,
       "default_guidance" => 4.0,
       "distilled" => false,
       "gated" => false,
@@ -189,6 +191,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 30,
+      "steps_allowed" => nil,
       "default_guidance" => 5.0,
       "distilled" => false,
       "gated" => false,
@@ -238,6 +241,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 2,
+      "steps_allowed" => nil,
       "default_guidance" => 0.0,
       "distilled" => true,
       # Not gated: the acknowledgement IS the gate, so fetching it needs no
@@ -290,6 +294,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 30,
+      "steps_allowed" => nil,
       "default_guidance" => 7.5,
       "distilled" => false,
       "gated" => false,
@@ -347,6 +352,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 2,
+      "steps_allowed" => [2],
       "default_guidance" => 4.5,
       "distilled" => true,
       "gated" => false,
@@ -390,6 +396,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 2,
+      "steps_allowed" => [2],
       "default_guidance" => 4.5,
       "distilled" => true,
       "gated" => false,
@@ -439,6 +446,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 25,
+      "steps_allowed" => nil,
       "default_guidance" => 7.5,
       "distilled" => false,
       "gated" => false,
@@ -488,6 +496,7 @@ class FluxConf
       "backend" => "local",
       "remote_endpoint" => nil,
       "default_steps" => 9,
+      "steps_allowed" => nil,
       "default_guidance" => 0.0,
       "distilled" => true,
       "gated" => false,
@@ -523,6 +532,7 @@ class FluxConf
       "backend" => "novita",
       "remote_endpoint" => "images/generations",
       "default_steps" => 1,
+      "steps_allowed" => nil,
       "default_guidance" => 1.0,
       "distilled" => false,
       "gated" => false,
@@ -553,6 +563,7 @@ class FluxConf
       "backend" => "novita",
       "remote_endpoint" => "images/edits",
       "default_steps" => 1,
+      "steps_allowed" => nil,
       "default_guidance" => 1.0,
       "distilled" => false,
       "gated" => false,
@@ -1279,7 +1290,16 @@ class FluxConf
               "gate itself is free VRAM, which catches every holder, not just LM " \
               "Studio \u2014 and there is no way to ask LM Studio whether it is queuing, " \
               "which is why the gate is the memory reading. Unset by default, like " \
-              "every other address in the service's config." }
+              "every other address in the service's config." },
+      { label: "lmstudio_token", env: "CHOPSHOP_FLUX_LMSTUDIO_TOKEN", type: :text,
+        default: "",
+        hint: "Bearer token for the URL above, when LM Studio requires one.",
+        help: "The API key LM Studio's local server wants when it is set to require " \
+              "one. Attribution only, like the URL beside it: without it a KEYED LM " \
+              "Studio cannot be named by a refusal — MEASURED, a local LM Studio " \
+              "with an API key set recorded reachable: false, so the guard could refuse " \
+              "correctly while being unable to say what it was refusing for. Unset by " \
+              "default; never printed, only named." }
     ],
     entries: [
       ["the refusal: 503 gpu_busy", "The one 503 on this service. The request was " \
@@ -1696,7 +1716,7 @@ class FluxConf
     # for is the expensive way.
     def validate(width:, height:, images:, model_key:, guidance:, ack:,
                  negative_prompt: nil, strength: nil, modifiers: nil, vae: nil,
-                 references: nil)
+                 references: nil, steps: nil)
       problems = []
       warnings = []
       spec = model(model_key)
@@ -1727,6 +1747,24 @@ class FluxConf
 
       if images.to_s.match?(/\A-?\d+\z/) && images.to_i < 1
         problems << "images must be a positive integer, got #{images}"
+      end
+
+      # The scheduler's own step count (issue #63). A few checkpoints have a
+      # FIXED schedule — the Sana SCM pair run at exactly 2 steps, and diffusers
+      # refuses any other count with a 500 after the weights are already loaded.
+      # That is the class of failure this form exists to catch before the GPU is
+      # paid for, so it is REFUSED here rather than warned about, in the
+      # service's own sentence (models.py `validate_steps`). nil means the
+      # model's own default, which is always legal.
+      unless steps.nil? || steps.to_s.strip.empty?
+        allowed = Array(spec["steps_allowed"]).map(&:to_i)
+        n = steps.to_i
+        if allowed.any? && !allowed.include?(n)
+          problems << "steps must be #{allowed.join(' or ')} on #{spec['key']}: its " \
+                      "scheduler has a fixed #{allowed.first}-step schedule and " \
+                      "diffusers refuses anything else. Omit steps to use the " \
+                      "model's default."
+        end
       end
 
       pixels = nil

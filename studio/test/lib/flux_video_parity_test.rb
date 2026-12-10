@@ -86,13 +86,15 @@ class FluxVideoParityTest < ActiveSupport::TestCase
   PY
 
   def flux_repo
-    # The SAME convention as flux_repo_parity_test: CHOPSHOP_FLUX_REPO, else the
-    # standalone sibling at ~/chopshop-flux. Deliberately NOT `../flux`: the
-    # studio's test container does not mount the siblings, so a monorepo-relative
-    # default would make this test compare on one machine and skip on another.
-    # Point CHOPSHOP_FLUX_REPO at whatever checkout you want to compare against.
+    # The SAME resolution as flux_repo_parity_test: CHOPSHOP_FLUX_REPO, then the
+    # standalone sibling at ~/chopshop-flux, then the MONOREPO sibling at ../flux
+    # beside studio/ (issue #63). The monorepo fallback means a default
+    # `bin/rails test` in the monorepo COMPARES rather than silently skipping —
+    # drift cannot hide on the checkout where both trees live. In the studio's
+    # own container neither path exists and the test skips with a reason.
     candidates = [ENV["CHOPSHOP_FLUX_REPO"],
-                  File.expand_path("~/chopshop-flux")].compact
+                  File.expand_path("~/chopshop-flux"),
+                  File.expand_path("../flux", Rails.root)].compact
     candidates.find { |dir| File.directory?(File.join(dir, "chopshop_flux")) }
   end
 

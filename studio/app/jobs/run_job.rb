@@ -1236,7 +1236,7 @@ class RunJob < ApplicationJob
     result = FluxConf.validate(
       width: width, height: height,
       images: block["images"] || 1, model_key: model_key,
-      guidance: block["guidance"], ack: "1"
+      guidance: block["guidance"], ack: "1", steps: block["steps"]
     )
     if result[:problems].any?
       raise FluxClient::FluxError, result[:problems].join("; ")
