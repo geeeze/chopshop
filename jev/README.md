@@ -413,6 +413,37 @@ limits, both of which read as faults if you meet them cold:
   distinguishable. `deploy/chopshop-caption.{service,env.example}` install it
   the same way the decision service is installed.
 
+### The image path — asking the pixels directly (#58)
+
+The caption is a *description* of the picture; the adherence question is about
+the picture. When an endpoint that can see images is configured, the harness asks
+it directly and records which evidence produced the answer:
+
+```bash
+IMAGE_ENDPOINT=https://<typesafe>/v1/systemone IMAGE_API_KEY=... \
+  python3 scripts/slop_cannon.py ...
+```
+
+- It is a **separate call**, of the `image-visibility` profile — the questions
+  that declare `requires: [image_visible]`, and nothing else. The four
+  calibration-sensitive text questions stay on the local backend; mixing them
+  would invite a multimodal penalty on answers that did not need one.
+- The model is **pinned to `jev-1.14.0`**, not `jev-latest`, because
+  danger-zone accuracy can move between releases and a recorded answer must name
+  the release that produced it.
+- The merged sidecar carries
+  `evidence_provenance.prompt_adherence = {source: "image", model, endpoint, danger_zone: true}`,
+  so a number can never be read as a caption-era answer. `bucket()` is untouched:
+  it reads the signature and the score, so a new adherence answer cannot move the
+  keep/drop/escalate fold.
+- Unset `IMAGE_ENDPOINT` is the old behaviour exactly: caption if present, else
+  `unevidenced`. A failing image call is recorded and not fatal — the question
+  simply stays unevidenced, as a failed caption leaves it.
+
+**The captioner is not retired by this.** Switching the default needs two
+measured evaluations on the same frames (caption-path vs image-path adherence
+against the operator's own keep/drop calls), which is still owed on this issue.
+
 ## Remediation loop (partly built — dry-run only)
 
 `docs/remediation-loop.md` designs the next layer: turning `failure_mode`

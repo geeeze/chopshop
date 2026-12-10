@@ -375,6 +375,19 @@ def generate(base: str, prompt: str, model: str, *, width: int, height: int,
 CAPTION_ENDPOINT_ENV = "CAPTION_ENDPOINT"
 CAPTION_KEY_ENV = "CAPTION_API_KEY"
 
+# The IMAGE endpoint (issue #58). A separate variable from JEV_ENDPOINT on
+# purpose: the four calibration-sensitive text questions stay on the local
+# backend, and only the question that needs pixels goes to the backend that can
+# see them. Setting this is the switch that turns the image path on; unset, the
+# run behaves exactly as it did before this existed.
+IMAGE_ENDPOINT_ENV = "IMAGE_ENDPOINT"
+IMAGE_KEY_ENV = "IMAGE_API_KEY"
+# Pinned, not unset: an image answer's accuracy can move between releases, so a
+# recorded answer must name the release that produced it.
+DEFAULT_IMAGE_MODEL = "jev-1.14.0"
+# The profile whose questions ALL declare `requires: [image_visible]`.
+IMAGE_PROFILE = "image-visibility"
+
 
 def caption_image(raw: bytes, endpoint: str, *, api_key: str | None = None,
                   timeout: float = 60.0) -> dict:
@@ -428,7 +441,8 @@ def systemone_url(endpoint: str) -> str:
 
 
 def annotate(artifact_path: Path, sidecar: Path, *, profile: str, endpoint: str,
-             model: str, api_key: str | None, timeout: float) -> dict:
+             model: str, api_key: str | None, timeout: float,
+             image: Path | None = None) -> dict:
     """Shell the annotator for one artifact and read the sidecar it wrote.
 
     The key is FORWARDED rather than inherited: this harness accepts either
@@ -455,12 +469,55 @@ def annotate(artifact_path: Path, sidecar: Path, *, profile: str, endpoint: str,
     # rather than hoping the child's environment agrees.
     if api_key:
         command += ["--api-key", api_key]
+    # The image path (issue #58). A separate CALL, not a field on the text one:
+    # the annotator refuses a mixed profile, and the four calibration-sensitive
+    # text questions must not share a request with a multimodal answer.
+    if image is not None:
+        command += ["--image", str(image)]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise SlopError("the annotator exited %d: %s"
                         % (result.returncode,
                            (result.stderr or result.stdout or "").strip()[-400:]))
     return json.loads(sidecar.read_text())
+
+
+def merge_image_answer(answers: dict, image_sidecar: dict, *,
+                       endpoint: str, model: str) -> dict:
+    """Fold the image-path adherence answer into the text sidecar, with provenance.
+
+    Three states have to stay distinguishable in the record, and this is what
+    keeps them so:
+
+      * no image path configured -> the question stays `unevidenced`, as before;
+      * a caption produced it    -> `image.caption_model`, unchanged;
+      * pixels answered it       -> `evidence_provenance.prompt_adherence`
+                                    naming the source, the model and the endpoint.
+
+    A sidecar carrying the answer WITHOUT that provenance would read as a
+    caption-era answer, which is exactly the confusion this issue exists to
+    prevent. The answer is also removed from `verdict.unevidenced` -- otherwise
+    `row_from` would still record it as None while the sidecar claimed otherwise.
+
+    `bucket()` is deliberately untouched: it escalates only on `slop_signature`
+    and `structure_score`, so a new adherence answer cannot move the
+    keep/drop/escalate fold.
+    """
+    got = image_sidecar.get("answers") or {}
+    answer = got.get("prompt_adherence")
+    if not isinstance(answer, dict):
+        return answers
+    answers.setdefault("answers", {})["prompt_adherence"] = answer
+    verdict = answers.setdefault("verdict", {})
+    verdict["unevidenced"] = [name for name in (verdict.get("unevidenced") or [])
+                              if name != "prompt_adherence"]
+    answers.setdefault("evidence_provenance", {})["prompt_adherence"] = {
+        "source": "image",
+        "model": image_sidecar.get("model") or model,
+        "endpoint": endpoint,
+        "danger_zone": True,
+    }
+    return answers
 
 
 def annotate_with_retry(artifact_path: Path, sidecar: Path, *,
@@ -759,6 +816,16 @@ def main(argv: list[str] | None = None) -> int:
                              % CAPTION_ENDPOINT_ENV)
     parser.add_argument("--caption-timeout", type=float, default=60.0,
                         help="seconds per caption call (default 60)")
+    parser.add_argument("--image-endpoint", default=None,
+                        help="the endpoint that can SEE pixels, for the adherence "
+                             "question. Not given here means read $%s; unset means "
+                             "the image path is OFF and prompt_adherence behaves "
+                             "exactly as before (caption, else unevidenced)"
+                             % IMAGE_ENDPOINT_ENV)
+    parser.add_argument("--image-model", default=None,
+                        help="model for the image request (default %s; pinned, not "
+                             "'latest', so an answer names the release that gave it)"
+                             % DEFAULT_IMAGE_MODEL)
     parser.add_argument("--annotate-retries", type=int, default=3,
                         help="attempts per annotation before the run gives up "
                              "(default 3). A bracket is ~100+ cells of GPU time; "
@@ -825,6 +892,20 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("captioner: not configured ($%s unset) — prompt_adherence stays "
               "unevidenced" % CAPTION_ENDPOINT_ENV)
+
+    # The image path (issue #58). Unset is the old behaviour exactly: the
+    # adherence question follows whatever the caption seam produced.
+    image_endpoint = (args.image_endpoint
+                      or os.environ.get(IMAGE_ENDPOINT_ENV) or "").strip() or None
+    image_key = os.environ.get(IMAGE_KEY_ENV)
+    image_model = (args.image_model or os.environ.get("IMAGE_MODEL")
+                   or DEFAULT_IMAGE_MODEL)
+    if image_endpoint:
+        print("image endpoint: %s (model %s) — adherence is asked of the pixels"
+              % (image_endpoint, image_model))
+    else:
+        print("image endpoint: not configured ($%s unset) — adherence follows the "
+              "caption path, as before" % IMAGE_ENDPOINT_ENV)
 
     prompts = load_prompts(args.prompts)
     if args.limit:
@@ -893,6 +974,33 @@ def main(argv: list[str] | None = None) -> int:
                     endpoint=jev_endpoint, model=args.jev_model,
                     api_key=api_key, timeout=180,
                     attempts=args.annotate_retries)
+
+                # THE IMAGE PATH (#58): a SECOND, separate call, of the profile
+                # whose questions all need pixels. The text answers above stay on
+                # the local backend untouched -- mixing them would invite a
+                # multimodal penalty on answers that did not need one. A failure
+                # here is RECORDED and not fatal: the question simply stays
+                # unevidenced, exactly as a failed caption leaves it.
+                if image_endpoint:
+                    frame = args.out / ("%s.png" % stem)
+                    frame.write_bytes(raw)
+                    image_sidecar = args.out / ("%s.image.jev.json" % stem)
+                    try:
+                        image_answers = annotate_with_retry(
+                            artifact_path, image_sidecar, profile=IMAGE_PROFILE,
+                            endpoint=image_endpoint, model=image_model,
+                            api_key=image_key or api_key, timeout=180,
+                            attempts=args.annotate_retries, image=frame)
+                        merge_image_answer(answers, image_answers,
+                                           endpoint=image_endpoint,
+                                           model=image_model)
+                        # Rewrite the sidecar so the merged record is what is on
+                        # disk: a reader must never see the text call alone and
+                        # conclude the question was unevidenced.
+                        sidecar.write_text(json.dumps(answers, indent=2, sort_keys=True))
+                    except SlopError as exc:
+                        print("   image adherence unavailable: %s" % exc, flush=True)
+
                 verdict, why = bucket(answers)
                 row = {
                     "model": model, "prompt": prompt["prompt"], "seed": settings["seed"],
@@ -900,6 +1008,11 @@ def main(argv: list[str] | None = None) -> int:
                     "verdict": verdict, "why": why,
                     "measurements": measurements, "artifact": str(artifact_path),
                     "sidecar": str(sidecar),
+                    # Which backend and which evidence produced the adherence
+                    # answer, or None when there is not one. A number in the row
+                    # must never be read as a caption-era one.
+                    "prompt_adherence_evidence":
+                        (answers.get("evidence_provenance") or {}).get("prompt_adherence"),
                     **row_from(answers),
                 }
                 rows.append(row)

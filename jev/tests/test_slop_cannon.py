@@ -447,5 +447,94 @@ class AnnotateCommandTest(unittest.TestCase):
         self.assertNotIn("--api-key", command)
 
 
+class ImageAdherenceTest(unittest.TestCase):
+    """The image path (#58): a separate call, merged with provenance.
+
+    Three states must stay distinguishable in the record -- never asked, a
+    caption answered it, pixels answered it -- and `bucket()` must not move,
+    because the keep/drop/escalate fold is built on the signature and the score
+    alone. An adherence answer is evidence, not a vote.
+    """
+
+    def _sidecar(self, **overrides):
+        answers = {
+            "slop_signature": {"type": "choice", "choice": "structured",
+                               "answer_confidence": 0.9},
+            "structure_score": {"type": "score", "score": 3.0, "confidence": 0.0},
+            "has_structure": {"type": "noul", "noul": 0.8},
+            "dominant_field": {"type": "noul", "noul": 0.6},
+        }
+        answers.update(overrides)
+        return {"model": "typed-decisions", "answers": answers,
+                "verdict": {"unevidenced": ["prompt_adherence"],
+                            "low_confidence": [], "confidence_floor": 0.6}}
+
+    def test_the_image_flag_reaches_the_annotator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sidecar = Path(tmp) / "artifact.jev.json"
+            sidecar.write_text("{}")
+            frame = Path(tmp) / "frame.png"
+            frame.write_bytes(b"x")
+            with mock.patch.object(slop_cannon.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                slop_cannon.annotate(
+                    Path(tmp) / "artifact.json", sidecar,
+                    profile=slop_cannon.IMAGE_PROFILE,
+                    endpoint="http://host:8797",
+                    model=slop_cannon.DEFAULT_IMAGE_MODEL,
+                    api_key=None, timeout=30, image=frame)
+            command = run.call_args[0][0]
+            self.assertIn("--image", command)
+            self.assertEqual(command[command.index("--image") + 1], str(frame))
+            self.assertIn(slop_cannon.IMAGE_PROFILE, command,
+                          "the image call uses the image-only profile")
+
+    def test_no_image_argument_means_no_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sidecar = Path(tmp) / "artifact.jev.json"
+            sidecar.write_text("{}")
+            with mock.patch.object(slop_cannon.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, "", "")
+                slop_cannon.annotate(Path(tmp) / "a.json", sidecar,
+                                     profile="generation-slop",
+                                     endpoint="http://host:8797", model="m",
+                                     api_key=None, timeout=30)
+            self.assertNotIn("--image", run.call_args[0][0])
+
+    def test_merging_records_provenance_and_clears_unevidenced(self):
+        merged = slop_cannon.merge_image_answer(
+            self._sidecar(),
+            {"model": "jev-1.14.0",
+             "answers": {"prompt_adherence": {"type": "noul", "noul": 0.72}}},
+            endpoint="https://typesafe/v1/systemone", model="jev-1.14.0")
+
+        self.assertEqual(merged["answers"]["prompt_adherence"]["noul"], 0.72)
+        self.assertNotIn("prompt_adherence", merged["verdict"]["unevidenced"])
+        prov = merged["evidence_provenance"]["prompt_adherence"]
+        self.assertEqual(prov["source"], "image")
+        self.assertEqual(prov["model"], "jev-1.14.0")
+        self.assertEqual(prov["endpoint"], "https://typesafe/v1/systemone")
+        self.assertTrue(prov["danger_zone"])
+        # And the row now carries a number rather than None.
+        self.assertEqual(slop_cannon.row_from(merged)["p_prompt_adherence"], 0.72)
+
+    def test_the_fold_is_unchanged_by_a_new_adherence_answer(self):
+        before = self._sidecar()
+        after = slop_cannon.merge_image_answer(
+            self._sidecar(),
+            {"model": "jev-1.14.0",
+             "answers": {"prompt_adherence": {"type": "noul", "noul": 0.05}}},
+            endpoint="e", model="m")
+        self.assertEqual(slop_cannon.bucket(before), slop_cannon.bucket(after),
+                         "bucket() reads the signature and the score, not adherence")
+
+    def test_an_image_sidecar_without_the_answer_changes_nothing(self):
+        merged = slop_cannon.merge_image_answer(
+            self._sidecar(), {"answers": {}}, endpoint="e", model="m")
+        self.assertNotIn("evidence_provenance", merged)
+        self.assertIn("prompt_adherence", merged["verdict"]["unevidenced"])
+        self.assertIsNone(slop_cannon.row_from(merged)["p_prompt_adherence"])
+
+
 if __name__ == "__main__":
     unittest.main()
