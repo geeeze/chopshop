@@ -1550,7 +1550,7 @@ class FluxConf
           "resolutions" => %w[720p],
           "fps_allowed" => [24, 25],
           "aspects" => %w[16:9 9:16],
-          "conditioning" => %w[text img2vid],
+          "conditioning" => %w[text img2vid first_last_frame],
           "notes" => "LTX-2.3 Fast via the LTX API (api.ltx.io), $0.03/s at " \
                      "720p, 24/25 fps, 6-20s, 16:9 and 9:16. 720p-only; " \
                      "1080p/1440p/4K are separate entries.",

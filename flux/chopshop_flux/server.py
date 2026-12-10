@@ -292,6 +292,8 @@ class FluxHandler(BaseHTTPRequestHandler):
                     result = LtxClient().generate(
                         prompt=payload.get("prompt") or "",
                         image=payload.get("image"),
+                        last_image=payload.get("last_image"),
+                        reference_images=payload.get("reference_images"),
                         duration_s=payload.get("duration_s"),
                         resolution=payload.get("resolution"),
                         fps=payload.get("fps"),

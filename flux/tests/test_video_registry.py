@@ -192,7 +192,7 @@ def test_the_registered_ltx_entry_is_the_operator_tier():
     assert spec.resolutions == ("720p",)
     assert spec.fps_allowed == (24, 25)
     assert spec.aspects == ("16:9", "9:16")
-    assert spec.conditioning == ("text", "img2vid")
+    assert spec.conditioning == ("text", "img2vid", "first_last_frame")
 
 
 def test_registered_ltx_entry_accepts_a_legal_request_and_refuses_the_rest():
@@ -202,12 +202,12 @@ def test_registered_ltx_entry_accepts_a_legal_request_and_refuses_the_rest():
         conditioning=("img2vid",)) == []
     problems = validate_video_request(
         spec, duration_s=21, fps=30, aspect="1:1", resolution="1080p",
-        conditioning=("first_last_frame",))
+        conditioning=("reference_images",))
     assert any("exceeds the 20.0s cap" in p for p in problems)
     assert any("fps 30 is not offered" in p for p in problems)
     assert any("aspect '1:1' is not offered" in p for p in problems)
     assert any("resolution '1080p' is not offered" in p for p in problems)
-    assert any("does not offer conditioning 'first_last_frame'" in p for p in problems)
+    assert any("does not offer conditioning 'reference_images'" in p for p in problems)
 
 
 def test_client_submits_image_to_video_and_downloads(monkeypatch):
@@ -234,6 +234,41 @@ def test_client_submits_image_to_video_and_downloads(monkeypatch):
     assert payload["image_uri"].startswith("data:")
     assert payload["resolution"] == "720x1280"
     assert payload["model"] == "ltx-2-3-fast"
+
+
+def test_client_sends_last_frame_and_refuses_references(monkeypatch):
+    from chopshop_flux.ltx import LtxClient, LtxError
+
+    calls = []
+    client = LtxClient(api_key="k", base_url="https://ltx.test")
+    monkeypatch.setattr(
+        client, "_post_json",
+        lambda path, payload: calls.append((path, payload)) or {"id": "j2"})
+    monkeypatch.setattr(
+        client, "_get_json",
+        lambda path: {"status": "completed", "result": {"video_url": "https://cdn/v.mp4"}})
+    monkeypatch.setattr(client, "_get_bytes", lambda url: b"v")
+
+    out = client.generate(prompt="p", image="data:image/png;base64,AA",
+                          last_image="data:image/png;base64,BB",
+                          duration_s=5, resolution="720p", aspect="16:9")
+    assert out["bytes"] == b"v"
+    assert calls[0][1]["last_frame_uri"].startswith("data:")
+
+    with pytest.raises(LtxError, match="does not accept reference images"):
+        client.generate(prompt="p", image="data:image/png;base64,AA",
+                        reference_images=["data:image/png;base64,CC"])
+    with pytest.raises(LtxError, match="last frame requires a first frame"):
+        client.generate(prompt="p", last_image="data:image/png;base64,BB")
+
+
+def test_registered_ltx_entry_offers_first_last_but_not_references():
+    spec = models.VIDEO_MODELS["ltx-2-3-fast-720p"]
+    assert "first_last_frame" in spec.conditioning
+    assert "reference_images" not in spec.conditioning
+    assert validate_video_request(spec, conditioning=("first_last_frame",)) == []
+    problems = validate_video_request(spec, conditioning=("reference_images",))
+    assert any("does not offer conditioning 'reference_images'" in p for p in problems)
 
 
 def test_client_refuses_without_a_key(monkeypatch):

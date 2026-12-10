@@ -104,7 +104,12 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_equal ["720p"], entry["resolutions"]
     assert_equal [24, 25], entry["fps_allowed"]
     assert_equal %w[16:9 9:16], entry["aspects"]
-    assert_equal %w[text img2vid], entry["conditioning"]
+    assert_equal %w[text img2vid first_last_frame], entry["conditioning"]
+    assert_empty FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", conditioning: %w[first_last_frame])
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", conditioning: %w[reference_images]).first,
+      "does not offer conditioning"
 
     assert_empty FluxConf.validate_video(
       model_key: "ltx-2-3-fast-720p", duration_s: 20, fps: 24,
