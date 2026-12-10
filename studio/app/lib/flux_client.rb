@@ -240,6 +240,43 @@ module FluxClient
       meta: meta, entry: first[:entry], entries: fetched }
   end
 
+  # Text (and optionally one start image) -> video, via POST /video_generate
+  # (issue #52). Same shape as #render: the POST answers with metadata naming
+  # the produced file, and the bytes are fetched from /files/<name> -- the
+  # service's own server-side path is useless here for the same reason it is
+  # in #render. Blank knobs are omitted, never sent as empty, so a field the
+  # operator did not touch means the model's own default rather than a zero
+  # the registry would refuse. Returns the same hash shape as #render
+  # ({name:, bytes:, content_type:, meta:, entry:}) so RunJob stores a clip
+  # the way it stores a raster.
+  def generate_video(base, prompt:, model: nil, duration_s: nil, fps: nil,
+                     aspect: nil, resolution: nil, conditioning: nil, image: nil)
+    body = { prompt: prompt }
+    body[:model] = model if model.present?
+    body[:duration_s] = duration_s.to_f if duration_s.present?
+    body[:fps] = fps.to_i if fps.present?
+    body[:aspect] = aspect if aspect.present?
+    body[:resolution] = resolution if resolution.present?
+    words = Array(conditioning).map(&:to_s).reject(&:empty?)
+    body[:conditioning] = words if words.any?
+    body[:image] = image if image.present?
+
+    meta = post("#{base}/video_generate", body, read_timeout: GENERATE_READ_TIMEOUT)
+    entry = meta["video"]
+    raise FluxError, "the flux service reported no video" unless entry.is_a?(Hash)
+
+    name = entry["name"].to_s
+    raise FluxError, "the flux service reported a video with no name" if name.empty?
+
+    file = get_file("#{base}/files/#{name}")
+    unless file[:status] == 200
+      raise FluxError, "flux service returned #{file[:status]} fetching #{name}"
+    end
+
+    { name: name, bytes: file[:body], content_type: file[:content_type],
+      meta: meta, entry: entry }
+  end
+
   # A local PNG as the data URL /edit requires. Mirrors the service's own MIME
   # table: anything else is a caller error rather than a guess.
   MIME_BY_EXT = { ".png" => "image/png", ".jpg" => "image/jpeg",

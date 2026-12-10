@@ -155,6 +155,45 @@ class PipelineConf
       note: "The GENERATOR's colour budget, not the trace gate's. Blank leaves post-processing off. Under 8 is refused if the mode is posterize."
     },
 
+    # ---- chopshop-flux video (issue #52) -----------------------------------
+    # The video levers are CANDIDATE vocabularies and outer rails, not a
+    # model's rules: which durations, frame rates, aspects and resolutions a
+    # clip may actually use is declared per entry in FluxConf::VIDEO_MODELS
+    # (mirroring the service's VideoModelSpec) and refused by
+    # FluxConf.validate_video before anything is enqueued. The ranges here
+    # exist so the form renders a sane control today, while NO video model
+    # is registered yet (the draft-tier decision is the operator's); the day
+    # an entry lands, its own constraints tighten what validate_video
+    # accepts and these rails stay the outer sanity bound. The MODEL lever
+    # itself arrives with that first entry: an enum bound over an empty
+    # registry renders no control at all, and a fake entry to fill it would
+    # publish unverified constraints. `spec.flux.video_model` is the key
+    # the request carries meanwhile (the JSON page sets it by hand).
+    "flux_video_duration" => {
+      kind: "flux", label: "Video duration (s)", spec_path: %w[flux duration_s],
+      type: :float, min: 0.5, max: 60.0, default: nil, step: 0.5,
+      bound_source: "outer form rail; the per-model duration_cap_s in FluxConf::VIDEO_MODELS is authoritative",
+      note: "Clip length in seconds. Blank is the model's own default; a length over the model's cap is refused before enqueue."
+    },
+    "flux_video_fps" => {
+      kind: "flux", label: "Video fps", spec_path: %w[flux fps],
+      type: :integer, min: 1, max: 120, default: nil, step: 1,
+      bound_source: "outer form rail; the per-model fps_allowed in FluxConf::VIDEO_MODELS is authoritative",
+      note: "Frames per second. Blank is the model's own; a rate the model does not offer is refused before enqueue."
+    },
+    "flux_video_aspect" => {
+      kind: "flux", label: "Video aspect", spec_path: %w[flux aspect],
+      type: :enum, values: %w[16:9 9:16 1:1 4:3 3:4], default: nil,
+      bound_source: "candidate aspects the form offers; the per-model aspects in FluxConf::VIDEO_MODELS is authoritative",
+      note: "Frame shape. Blank is the model's own; an aspect the model does not offer is refused before enqueue."
+    },
+    "flux_video_resolution" => {
+      kind: "flux", label: "Video resolution", spec_path: %w[flux resolution],
+      type: :enum, values: %w[480p 720p 1080p], default: nil,
+      bound_source: "candidate resolutions the form offers; the per-model resolutions in FluxConf::VIDEO_MODELS is authoritative",
+      note: "Frame size class. Blank is the model's own; a resolution the model does not offer is refused before enqueue."
+    },
+
     # ---- chopshop-bp, draw + render (a Run Job TARGET) ----
     "bp_op" => {
       kind: "bp", label: "Operation", spec_path: %w[bp op], type: :enum,
@@ -369,6 +408,23 @@ class PipelineConf
       spec: { "flux" => { "mode" => "raster" } }
     },
 
+    # A clip, not a raster (issue #52 V1). Still a flux-kind job -- no new
+    # job kind -- but mode "video" routes RunJob to /video_generate and
+    # stops at the stored clip. The prompt and the optional start image ride
+    # the same flux fields every generate carries (the form's prompt box and
+    # scrapbook reference pick); the conditioning words are derived from
+    # whether a reference is there. No video MODEL lever yet: none is
+    # registered (the draft-tier choice is the operator's), and the model
+    # key travels in spec.flux.video_model until the first entry lands.
+    "video_generate" => {
+      label: "Video",
+      blurb: "One clip from a prompt and an optional start image. Stored, never traced. No video model is registered yet — see #52.",
+      kind: "flux",
+      levers: %w[flux_video_duration flux_video_fps flux_video_aspect flux_video_resolution],
+      overrides: {},
+      spec: { "flux" => { "mode" => "video" } }
+    },
+
     # Draw a document.
     "draw_document" => {
       label: "Draw a document",
@@ -472,7 +528,11 @@ class PipelineConf
   # shapes is just a list.
   GROUPS = {
     "Print production" => %w[standard screenprint iconography photo deep_sweep],
-    "General"          => %w[generate_only draw_document],
+    # `video_generate` (#52) sits beside generate_only: both make a raster-side
+    # deliverable in one shot, and neither is traced. It is a separate button,
+    # not a tuning of generate_only, because it asks a different registry for a
+    # different kind of output.
+    "General"          => %w[generate_only video_generate draw_document],
     "Multiphase"       => %w[generate_and_trace generate_trace_render],
     "3D & game assets" => %w[render_3d sprite_alpha prop_turntable]
   }.freeze

@@ -14,7 +14,7 @@ genuinely needs them, write `\uXXXX` escapes, never the literal
 ## What this repo is
 
 The generation layer for the chopshop print pipeline: one small HTTP service with
-our own API (six routes) and a registry spanning five diffusers families — FLUX.2
+our own API (seven routes) and a registry spanning five diffusers families — FLUX.2
 [klein], SDXL, SD 1.5, Z-Image and Sana Sprint — across nine checkpoints (SSD-1B is
 an SDXL-architecture entry, not a family of its own) — plus a second registry of
 LoRA
@@ -318,6 +318,19 @@ judges the art** — it produces sources, a human picks.
   `app/models/flux_conf.rb` hand-mirrors this registry, with nothing to sync it.
   That note is the only warning a reader gets before editing the registry and
   silently letting the studio drift.
+- **LANDED: the video registry seam and `/video_generate`, tier-agnostic (#52).**
+  The service now serves a seventh route, `POST /video_generate`, and a fourth
+  registry key, `video_models` on `GET /models`. Both exist **before** any video
+  model is: the draft-tier choice (LTX-2.3 Fast / H3 Max Turbo / Wan 3.0 480p)
+  is the operator's, so `VideoModelSpec`/`VIDEO_MODELS` are empty and a legal
+  request answers `501 not_implemented` while an unknown key is a `400` naming
+  what *is* registered. `validate_video_request` (service) and
+  `FluxConf.validate_video` (studio) refuse a duration/fps/aspect/resolution/
+  conditioning word the entry does not offer, in the same sentences; the field
+  list and the conditioning vocabulary are pinned by `tests/test_video_registry.py`
+  here and `test/lib/flux_video_parity_test.rb` in the studio. Registering the
+  first tier is one `VideoModelSpec` + one studio entry + its engine wiring —
+  everything else already reads through it.
 - **Doc pass (2026-09-29, this repo's tree): `docs/API.md` and
   `docs/agents/domain.md` were brought back level with the code.** API.md now
   lists the six routes explicitly (verified against `server.py`: `/health`,

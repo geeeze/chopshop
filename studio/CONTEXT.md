@@ -252,7 +252,7 @@ has to know the settings exist.
   group control only sets `option.hidden`. Reverting it is one ERB block and
   one JS block.
 
-**The twelve templates, by group.** The right-hand column is the honest
+**The thirteen templates, by group.** The right-hand column is the honest
 caveat: three bp templates compose a document that is deliberately INCOMPLETE
 until you supply the geometry (the form refuses locally with a named reason).
 
@@ -263,6 +263,7 @@ until you supply the geometry (the form refuses locally with a named reason).
 | Print production | Photographic | svg | photo preset, gradients on, ink limit raised | — |
 | Print production | Deep sweep | svg | every preset at the candidate ceiling | slow |
 | General | Generate only | flux | the raster IS the deliverable | — |
+| General | Video | flux | one clip, stored never traced (#52) | no video model registered yet |
 | General | Draw a document | bp | bp draws the geometry you paste | needs a `doc` |
 | Multiphase | Generate, then trace | flux → svg | FLUX draws, the sweep traces | — |
 | Multiphase | Generate → trace → render | flux → svg → bp | three steps, each handed the last file | — |

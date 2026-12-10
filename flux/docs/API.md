@@ -1,21 +1,27 @@
 # chopshop-flux HTTP API
 
-Six routes, JSON bodies, one GPU. This is the whole surface — nothing here is
+Seven routes, JSON bodies, one GPU. This is the whole surface — nothing here is
 optional and nothing here is a placeholder.
 
 | route | verb | what it does | costs GPU time |
 |---|---|---|---|
 | `/health` | GET | is it up, and what is loaded. Public (no token) | no |
-| `/models` | GET | the three registries: models, LoRA modifiers, VAE swaps | no |
+| `/models` | GET | the four registries: models, LoRA modifiers, VAE swaps, video | no |
 | `/generate` | POST | text → image(s) | yes |
 | `/edit` | POST | image(s) + text → image(s) | yes |
+| `/video_generate` | POST | text (+ optional start image) → video | not built yet (501) |
 | `/files/<name>` | GET | one generated PNG, by basename | no |
 | `/unload` | POST | free the loaded model, taking the engine lock | no |
 
-Six is the count `server.py` actually serves (five exact matches plus the
-`/files/` prefix). There is **no `/load` route**: a model is loaded implicitly by
-the first `/generate` or `/edit` that asks for it, and switching models is the
-same request with a different `model`. `GET` and `POST` each end in a `404 no
+Seven is the count `server.py` actually serves (six exact matches plus the
+`/files/` prefix). `/video_generate` landed with issue #52 as the V1 slice of
+the video chain: the route, its validation and the `video_models` registry
+exist, but **no video model is registered and no engine is wired**, so a legal
+request answers `501 not_implemented`. See "`POST /video_generate`" below.
+
+There is **no `/load` route**: a model is loaded implicitly by the first
+`/generate` or `/edit` that asks for it, and switching models is the same
+request with a different `model`. `GET` and `POST` each end in a `404 no
 route <path>` for anything else.
 
 All responses are JSON except `GET /files/<name>`, which returns image bytes.
@@ -136,12 +142,19 @@ actually file.
 ## `GET /models`
 
 The registry, with the licences. Read this before generating something you intend
-to sell. Three arrays: `models` (nine entries across five diffusers families —
+to sell. Four arrays: `models` (nine entries across five diffusers families —
 FLUX.2 [klein], SDXL, SD 1.5, Sana Sprint and Z-Image; `ssd-1b` is an
-SDXL-architecture entry, not a family of its own), `modifiers` (the LoRA adapters)
-and `vaes` (the VAE swaps). `modifiers` and `vaes` are separate keys beside the
-existing `models` array, not a restructure of it — a client that only reads
-`models` keeps working unchanged.
+SDXL-architecture entry, not a family of its own), `modifiers` (the LoRA adapters),
+`vaes` (the VAE swaps) and `video_models`. `modifiers`, `vaes` and
+`video_models` are separate keys beside the existing `models` array, not a
+restructure of it — a client that only reads `models` keeps working unchanged.
+
+`video_models` is **empty today**: issue #52 added the array and its wire shape
+(`video_generate` in the same document) before registering an entry, because the
+first entry's constraints are the operator's draft-tier choice (LTX-2.3 Fast, H3
+Max Turbo, or Wan 3.0 480p), not something to invent. An entry carries
+`key, provider_model, access_mode, price_class, duration_cap_s, resolutions,
+fps_allowed, aspects, conditioning, notes`.
 
 ```json
 {
@@ -810,6 +823,44 @@ the only difference); SDXL, SSD-1B, SD 1.5 and Sana Sprint take an SD-style
 
 A malformed data URL, a non-image payload, an empty list, or a missing `image` is
 a `400`.
+
+## `POST /video_generate`
+
+Text, and optionally one start image, to a video clip. This route landed with
+**issue #52** as the V1 slice of the video chain: the contract, its validation
+and the `video_models` registry are here, but **no video model is registered and
+no engine is wired yet** (the draft-tier choice — LTX-2.3 Fast, H3 Max Turbo, or
+Wan 3.0 480p — is the operator's). So today:
+
+- an unknown or missing `model` is a `400` naming the video models that *are*
+  registered (currently none: "none yet (issue #52 draft tier unchosen)");
+- a registered model with a request that names a field it does not offer is a
+  `400` carrying every problem at once, in the model's own words;
+- a registered model with a legal request is a **`501 not_implemented`**, because
+  "no such model" and "not built" must stay distinguishable to a caller.
+
+| field | type | default | notes |
+|---|---|---|---|
+| `prompt` | string | — | required, as on `/generate` |
+| `model` | string | — | a key from `video_models` in `/models` |
+| `duration_s` | float | the model's | seconds; over the entry's `duration_cap_s` is a `400` |
+| `fps` | int | the model's | must be one of the entry's `fps_allowed` |
+| `aspect` | string | the model's | must be one of the entry's `aspects` |
+| `resolution` | string | the model's | must be one of the entry's `resolutions` |
+| `conditioning` | array of string | derived | words from `text`, `img2vid`, `first_last_frame`, `reference_images`; each must be one the entry offers |
+| `image` | data URL | — | a start frame; `img2vid` conditioning when present |
+
+An **unset** field is not asked about — only a field the caller *names* can
+refuse, so a bare `{ "prompt": ..., "model": ... }` is valid against any entry.
+
+### Registering the first video model
+
+One `VideoModelSpec` in `chopshop_flux/models.py`'s `VIDEO_MODELS`, and the
+matching entry in the studio's `FluxConf::VIDEO_MODELS`. The field list and the
+conditioning vocabulary are pinned on both sides — the service's
+`tests/test_video_registry.py` and the studio's
+`test/lib/flux_video_parity_test.rb` fail if the two ledgers disagree. Wiring
+that entry's engine replaces the `501`; nothing else in this route changes.
 
 ## `GET /files/<name>`
 

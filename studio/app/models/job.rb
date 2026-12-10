@@ -1246,12 +1246,23 @@ class Job < ActiveRecord::Base
   # "trace" (the default) runs the generated raster through the pipeline like any
   # other source — that is the whole point of handing it to a runner. "raster"
   # stops at the generated image, for when the picture IS the deliverable.
+  # "video" (issue #52) is the third stop: the flux service's /video_generate
+  # route, judged against the VIDEO registry, stored like a raster and never
+  # handed to a trace pipeline — a clip is not a source raster.
   def flux_mode
-    flux_config["mode"].to_s == "raster" ? "raster" : "trace"
+    case flux_config["mode"].to_s
+    when "raster" then "raster"
+    when "video"  then "video"
+    else               "trace"
+    end
   end
 
   def raster_only?
     flux? && flux_mode == "raster"
+  end
+
+  def flux_video?
+    flux? && flux_mode == "video"
   end
 
   # A plot job's request travels in the SPEC, exactly as a flux job's does: the

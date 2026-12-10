@@ -166,12 +166,20 @@ def test_models_still_reports_the_models_array_unchanged(live):
 def test_models_is_still_three_arrays_and_the_new_entry_is_in_the_old_one(live):
     """/models carries the model registry plus the two modifier arrays, and a new
     model goes in the EXISTING array with the same keys as its neighbours — the
-    shape a client already reads does not move under it."""
+    shape a client already reads does not move under it.
+
+    `video_models` was added beside them by issue #52 as a FOURTH, additive key:
+    a client that reads only models/modifiers/vaes is unaffected, and a future
+    video entry lands in the video array rather than in the image one. The
+    assertion below therefore pins the image arrays as a SUBSET (so they can never
+    move or be renamed) plus the one new key, rather than an exact set that would
+    fail on every legitimate addition."""
     from chopshop_flux.models import REGISTRY
 
     url, _ = live
     _status, body = get(url, "/models")
-    assert set(body) == {"models", "modifiers", "vaes"}
+    assert {"models", "modifiers", "vaes"} <= set(body)
+    assert set(body) == {"models", "modifiers", "vaes", "video_models"}
     by_key = {entry["key"]: entry for entry in body["models"]}
     assert len(body["models"]) == len(REGISTRY)
     assert set(by_key["z-image-turbo"]) == set(by_key["klein-4b"])

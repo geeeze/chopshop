@@ -25,7 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import SERVICE_NAME, __version__, config
 from .guard import GpuContention
-from .models import ModelError, all_as_dict
+from .models import (ModelError, VIDEO_MODELS, all_as_dict,
+                     validate_video_request, video_models_as_dict)
 from .modifiers import all_as_dict as modifiers_as_dict
 
 # Routes that do not require the bearer token even when one is configured:
@@ -199,6 +200,9 @@ class FluxHandler(BaseHTTPRequestHandler):
                 # A new key beside the existing array, not a restructure of it:
                 # a client that only reads "models" keeps working unchanged.
                 payload.update(modifiers_as_dict())
+                # The video registry rides the same way (issue #52): a client
+                # that predates it simply never reads the key.
+                payload["video_models"] = video_models_as_dict()
                 return self._send(HTTPStatus.OK, payload)
             if path.startswith("/files/"):
                 return self._file(path[len("/files/"):])
@@ -250,6 +254,37 @@ class FluxHandler(BaseHTTPRequestHandler):
                     **_modifier_kwargs(payload),
                     **_output_kwargs(payload),
                 ))
+            if path == "/video_generate":
+                # Issue #52 V1: the route and its validation exist before any
+                # model does. An unknown key is a caller error (400, naming
+                # what IS registered); a registered key whose engine is not
+                # wired yet is 501, so "no such model" and "not built" stay
+                # distinguishable. When an entry lands, its engine branch
+                # replaces the 501 -- nothing here changes.
+                payload = self._read_json()
+                key = payload.get("model")
+                spec = VIDEO_MODELS.get(key) if key else None
+                if spec is None:
+                    registered = (", ".join(sorted(VIDEO_MODELS))
+                                  or "none yet (issue #52 draft tier unchosen)")
+                    raise ModelError(
+                        f"unknown video model {key!r}: registered video "
+                        f"models are {registered}")
+                problems = validate_video_request(
+                    spec,
+                    duration_s=payload.get("duration_s"),
+                    fps=payload.get("fps"),
+                    aspect=payload.get("aspect"),
+                    resolution=payload.get("resolution"),
+                    conditioning=payload.get("conditioning"),
+                )
+                if problems:
+                    raise ModelError("; ".join(problems))
+                return self._error(
+                    HTTPStatus.NOT_IMPLEMENTED,
+                    f"video model {spec.key} is registered but no engine is "
+                    f"wired for access_mode {spec.access_mode!r} yet",
+                    "not_implemented")
             if path == "/unload":
                 _release(self.engine)
                 return self._send(HTTPStatus.OK, {"unloaded": True,

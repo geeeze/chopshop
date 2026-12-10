@@ -30,8 +30,9 @@ generation layer opt-in:
 costs: a SwarmUI API that drifts, a C# server to keep alive, a 1560-line workflow
 wrapper regenerated from `object_info`, and a queue whose failure mode was a hung
 entry rather than an error. None of that is needed to answer "give me a raster to
-trace". A service with six routes and one GPU does it — `/health`, `/models`,
-`/generate`, `/edit`, `/files/<name>`, `/unload`, exactly what `server.py` serves
+trace". A service with seven routes and one GPU does it — `/health`, `/models`,
+`/generate`, `/edit`, `/video_generate`, `/files/<name>`, `/unload`, exactly what
+`server.py` serves
 (there is no `/load`; a model loads on the first request that asks for it) — and
 the parts that were
 genuinely hard-won — the model facts, the licence facts, the resolution rules —

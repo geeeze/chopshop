@@ -748,3 +748,151 @@ def as_dict(spec: ModelSpec) -> dict:
 
 def all_as_dict() -> list[dict]:
     return [as_dict(REGISTRY[k]) for k in sorted(REGISTRY)]
+
+
+# ---------------------------------------------------------------------------
+# Video registry (issue #52, V1)
+#
+# The schema is deliberately complete before any entry exists: the operator
+# has not yet picked which draft tier starts first (LTX-2.3 Fast, H3 Max
+# Turbo, or Wan 3.0 480p if first+last-frame conditioning matters day one),
+# and that choice belongs in ONE entry here, not in the plumbing. Every rule
+# below is therefore written against the ENTRY, never against a named model,
+# so registering a tier later is a data change plus its engine wiring -- the
+# validation, the route, the studio mirror and the Run Job path already hold.
+#
+# Studio mirror: `FluxConf::VIDEO_MODELS` / `VIDEO_FIELDS` in
+# studio/app/models/flux_conf.rb, drift-pinned by
+# studio/test/lib/flux_video_parity_test.rb (field list + keys). An entry
+# added on one side only fails that test on a checkout that has both trees.
+# ---------------------------------------------------------------------------
+
+#: The conditioning words a video entry may declare. Closed list, same
+#: discipline as the image registry's licence strings: a new capability is a
+#: new word here and in the studio mirror, so a typo cannot silently become
+#: a capability nobody's engine implements.
+VIDEO_CONDITIONING = ("text", "img2vid", "first_last_frame", "reference_images")
+
+#: The field names every video entry carries, in registry order. The studio
+#: mirror pins THIS list (not the dataclass) because it is the wire shape
+#: both sides agree on; `video_models_as_dict` emits exactly these keys.
+VIDEO_FIELDS = (
+    "key",
+    "provider_model",
+    "access_mode",
+    "price_class",
+    "duration_cap_s",
+    "resolutions",
+    "fps_allowed",
+    "aspects",
+    "conditioning",
+    "notes",
+)
+
+
+@dataclass(frozen=True)
+class VideoModelSpec:
+    """One video model's declared constraints (issue #52).
+
+    ``provider_model`` is the id the PROVIDER knows the model by (a serverless
+    API's model slug, or a checkpoint repo for a self-hosted entry) -- the
+    studio never shows it as anything but provenance. ``access_mode`` is
+    ``"serverless_api"`` or ``"self_hosted"``; ``price_class`` is ``"draft"``
+    or ``"final"``. Both are closed vocabularies for the same reason the
+    conditioning words are: cost gates (#55) will read ``price_class``, and a
+    misspelling there would silently exempt a model from metering.
+    """
+
+    key: str
+    provider_model: str
+    access_mode: str
+    price_class: str
+    duration_cap_s: float
+    resolutions: tuple[str, ...]
+    fps_allowed: tuple[int, ...]
+    aspects: tuple[str, ...]
+    conditioning: tuple[str, ...]
+    notes: str = ""
+
+
+#: No entry yet BY DESIGN: the draft-tier decision is the operator's, and an
+#: invented entry would publish unverified constraints (this module's whole
+#: rule is that a registry field is a verified fact). Adding the first entry
+#: is the entire remaining step for the model choice; everything that reads
+#: this dict already handles whichever entry lands here.
+VIDEO_MODELS: dict[str, VideoModelSpec] = {}
+
+
+def video_models_as_dict() -> list[dict]:
+    """The video registry in wire shape: exactly ``VIDEO_FIELDS``, tuples as
+    lists, sorted by key like ``all_as_dict``."""
+    return [
+        {
+            "key": spec.key,
+            "provider_model": spec.provider_model,
+            "access_mode": spec.access_mode,
+            "price_class": spec.price_class,
+            "duration_cap_s": spec.duration_cap_s,
+            "resolutions": list(spec.resolutions),
+            "fps_allowed": list(spec.fps_allowed),
+            "aspects": list(spec.aspects),
+            "conditioning": list(spec.conditioning),
+            "notes": spec.notes,
+        }
+        for spec in (VIDEO_MODELS[k] for k in sorted(VIDEO_MODELS))
+    ]
+
+
+def validate_video_request(
+    spec: VideoModelSpec,
+    *,
+    duration_s: float | None = None,
+    fps: int | None = None,
+    aspect: str | None = None,
+    resolution: str | None = None,
+    conditioning: tuple[str, ...] | list[str] | None = None,
+) -> list[str]:
+    """Every way this request disagrees with ``spec``, as readable sentences.
+
+    A refusal the operator can act on ("duration 12.0s exceeds the 10.0s cap
+    for <key>") rather than a bare 400: the studio surfaces these verbatim
+    before anything is enqueued, and the service repeats them at the route.
+    An unset (None) field is not asked about -- the model's own default will
+    apply at generation time -- so only a field the caller NAMED can refuse.
+    """
+    problems: list[str] = []
+    if duration_s is not None:
+        if duration_s <= 0:
+            problems.append(f"duration must be positive, got {duration_s}")
+        elif duration_s > spec.duration_cap_s:
+            problems.append(
+                f"duration {duration_s}s exceeds the {spec.duration_cap_s}s cap "
+                f"for video model {spec.key}"
+            )
+    if fps is not None and fps not in spec.fps_allowed:
+        problems.append(
+            f"fps {fps} is not offered by {spec.key} "
+            f"(allowed: {', '.join(str(f) for f in spec.fps_allowed)})"
+        )
+    if aspect is not None and aspect not in spec.aspects:
+        problems.append(
+            f"aspect {aspect!r} is not offered by {spec.key} "
+            f"(allowed: {', '.join(spec.aspects)})"
+        )
+    if resolution is not None and resolution not in spec.resolutions:
+        problems.append(
+            f"resolution {resolution!r} is not offered by {spec.key} "
+            f"(allowed: {', '.join(spec.resolutions)})"
+        )
+    for word in conditioning or ():
+        if word not in VIDEO_CONDITIONING:
+            problems.append(
+                f"unknown conditioning {word!r} "
+                f"(known: {', '.join(VIDEO_CONDITIONING)})"
+            )
+        elif word not in spec.conditioning:
+            problems.append(
+                f"{spec.key} does not offer conditioning {word!r} "
+                f"(it offers: {', '.join(spec.conditioning) or 'none'})"
+            )
+    return problems

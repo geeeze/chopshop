@@ -1498,7 +1498,90 @@ class FluxConf
     ]
   }.freeze
 
+  # --- the video registry (issue #52, V1) ----------------------------------
+  # The mirror of chopshop-flux's VideoModelSpec registry: same discipline as
+  # MODELS above (the service is the source, this is the hand copy), and the
+  # empty-for-now state is the operator's tier decision, not an oversight --
+  # the draft tier (LTX-2.3 Fast / H3 Max Turbo / Wan 3.0 480p) is unchosen,
+  # so no entry here may claim constraints nobody has verified. The field
+  # list and the conditioning vocabulary are pinned against the service's by
+  # test/lib/flux_video_parity_test.rb; adding an entry is one hash here and
+  # one VideoModelSpec there, and the parity test fails until both exist.
+  VIDEO_FIELDS = %w[key provider_model access_mode price_class duration_cap_s
+                    resolutions fps_allowed aspects conditioning notes].freeze
+
+  # The closed conditioning vocabulary, word for word the service's
+  # VIDEO_CONDITIONING. A word outside this list is refused by #validate_video
+  # on this side, so a typo cannot become a capability.
+  VIDEO_CONDITIONING = %w[text img2vid first_last_frame reference_images].freeze
+
+  # key -> entry, each entry carrying exactly VIDEO_FIELDS. Empty until the
+  # draft tier is chosen (see above); the Run Job `video_generate` template
+  # and RunJob#run_video already read through it.
+  VIDEO_MODELS = {}.freeze
+
   class << self
+    # A video entry by key, or nil. Strict like #model_for, NOT lenient like
+    # #model: there is no safe default video model to fall back to, and a
+    # fallback would silently run a different (priced!) model than the one
+    # the operator picked.
+    def video_model(key)
+      VIDEO_MODELS[key.to_s]
+    end
+
+    # Validate a video request against ONE entry, in the service's own
+    # sentences (models.py `validate_video_request` -- the two are kept
+    # word-identical where the values allow, so a refusal reads the same from
+    # either side). Returns problems only: a video request has no warnings
+    # today, and inventing a warning class for symmetry would be decoration.
+    #
+    # An unset field is not asked about (nil means "the model's default"), so
+    # only a field the caller NAMED can refuse. `entry:` lets a test exercise
+    # the rules against a synthetic entry before any real tier is registered;
+    # production callers leave it nil and the key decides.
+    def validate_video(model_key: nil, duration_s: nil, fps: nil, aspect: nil,
+                       resolution: nil, conditioning: nil, entry: nil)
+      spec = entry || video_model(model_key)
+      problems = []
+      unless spec
+        registered = VIDEO_MODELS.keys.sort.join(", ")
+        registered = "none yet (issue #52 draft tier unchosen)" if registered.empty?
+        return ["unknown video model #{model_key.inspect}: registered video models are #{registered}"]
+      end
+
+      if !duration_s.nil?
+        if duration_s.to_f <= 0
+          problems << "duration must be positive, got #{duration_s}"
+        elsif duration_s.to_f > spec["duration_cap_s"].to_f
+          problems << "duration #{duration_s}s exceeds the #{spec['duration_cap_s']}s cap " \
+                      "for video model #{spec['key']}"
+        end
+      end
+      if !fps.nil? && !Array(spec["fps_allowed"]).map(&:to_i).include?(fps.to_i)
+        problems << "fps #{fps} is not offered by #{spec['key']} " \
+                    "(allowed: #{Array(spec['fps_allowed']).join(', ')})"
+      end
+      if !aspect.nil? && !Array(spec["aspects"]).include?(aspect.to_s)
+        problems << "aspect #{aspect.inspect} is not offered by #{spec['key']} " \
+                    "(allowed: #{Array(spec['aspects']).join(', ')})"
+      end
+      if !resolution.nil? && !Array(spec["resolutions"]).include?(resolution.to_s)
+        problems << "resolution #{resolution.inspect} is not offered by #{spec['key']} " \
+                    "(allowed: #{Array(spec['resolutions']).join(', ')})"
+      end
+      Array(conditioning).each do |word|
+        if !VIDEO_CONDITIONING.include?(word.to_s)
+          problems << "unknown conditioning #{word.inspect} " \
+                      "(known: #{VIDEO_CONDITIONING.join(', ')})"
+        elsif !Array(spec["conditioning"]).include?(word.to_s)
+          offered = Array(spec["conditioning"]).join(", ")
+          problems << "#{spec['key']} does not offer conditioning #{word.inspect} " \
+                      "(it offers: #{offered.empty? ? 'none' : offered})"
+        end
+      end
+      problems
+    end
+
     def model(key)
       MODELS[key] || MODELS[DEFAULT_MODEL_KEY]
     end
@@ -1595,7 +1678,9 @@ class FluxConf
         },
         "models" => MODELS,
         "modifiers" => MODIFIERS,
-        "vaes" => VAES
+        "vaes" => VAES,
+        "video_models" => VIDEO_MODELS,
+        "video_conditioning" => VIDEO_CONDITIONING
       }
     end
 

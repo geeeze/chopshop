@@ -783,6 +783,10 @@ class RunJob < ApplicationJob
   # what "one flux job at a time" means. Only after the raster lands is the job
   # either done (raster-only) or handed to a pipeline runner for tracing.
   def run_flux(job)
+    # A video job (issue #52) is still a FLUX-runner job -- no new job kind --
+    # but it stops at the clip: stored like a raster, never traced.
+    return run_video(job) if job.flux_video?
+
     rendered = render_with_gpu_retry(job.generator_base_url, flux_render_options(job))
 
     # Cancelled while the box was drawing: drop the raster and never hand it off.
@@ -829,6 +833,68 @@ class RunJob < ApplicationJob
       resp = RunnerClient.create_job(job)
       job.update!(runner_job_id: resp[:id], state: "running")
     end
+  end
+
+  # A video job (issue #52): the same seam as run_flux, a different route.
+  # The studio asks the flux service's /video_generate for one clip, stores
+  # the returned file as an upload exactly as a raster is stored, and records
+  # what was asked for beside what came back under the same spec.flux block --
+  # so the job page reads one place whatever mode ran. There is no hand-off:
+  # a clip is the deliverable, and tracing it is not a thing the pipeline
+  # contract describes. Playback UI is #54; this stores the bytes and the
+  # facts, which is all V1 promises.
+  #
+  # The start image, when the request carries one, rides the same reference
+  # path as img2img (spec.flux.references / image, containment-checked
+  # again here), and the conditioning words sent are the spec's own when it
+  # names them, else derived from what is actually there: a reference means
+  # "img2vid", no reference means "text". Deriving rather than trusting a
+  # hand-written word keeps the record honest about what conditioned the clip.
+  def run_video(job)
+    cfg = job.flux_config
+    references = flux_reference_data_urls(job)
+    conditioning = Array(cfg["conditioning"]).map(&:to_s).reject(&:empty?)
+    conditioning = [references.any? ? "img2vid" : "text"] if conditioning.empty?
+
+    rendered = FluxClient.generate_video(
+      job.generator_base_url,
+      prompt: job.flux_prompt,
+      model: cfg["video_model"],
+      duration_s: cfg["duration_s"],
+      fps: cfg["fps"],
+      aspect: cfg["aspect"],
+      resolution: cfg["resolution"],
+      conditioning: conditioning,
+      image: references.first
+    )
+
+    # Cancelled while the service was rendering: drop the clip and store nothing.
+    return if job.reload.state != "running"
+
+    uploads = Rails.root.join("storage", "uploads")
+    uploads.mkpath
+    dest = uploads.join("video_#{SecureRandom.hex(6)}.mp4")
+    File.binwrite(dest, rendered[:bytes])
+    entry = rendered[:entry] || {}
+
+    facts = {
+      "file" => File.basename(dest.to_s),
+      "name" => rendered[:name],
+      "model" => entry["model"] || cfg["video_model"],
+      "duration_s" => entry["duration_s"] || cfg["duration_s"],
+      "fps" => entry["fps"] || cfg["fps"],
+      "aspect" => entry["aspect"] || cfg["aspect"],
+      "resolution" => entry["resolution"] || cfg["resolution"],
+      "conditioning" => conditioning,
+      "reference" => references.any? ? job.flux_reference_names.first : nil,
+      "seconds" => entry["seconds"]
+    }.compact
+
+    job.update!(
+      spec: job.spec.merge("flux" => cfg.merge("rendered" => facts)),
+      input_path: dest.to_s, state: "done", candidate_count: 0,
+      finished_at: Time.current, prep_summary: "flux video — #{rendered[:name]}"
+    )
   end
 
   # A plot job's drawing happens HERE, in-process and synchronously: the service
@@ -1141,6 +1207,26 @@ class RunJob < ApplicationJob
   def self.validate_flux_spec!(spec)
     block = spec.is_a?(Hash) ? spec["flux"] : nil
     return true unless block.is_a?(Hash)
+
+    # A video request is judged against the VIDEO registry, not the image
+    # one (issue #52): its model key, duration, fps, aspect, resolution and
+    # conditioning words are that registry's vocabulary, and running them
+    # through the image rules would refuse every legal video request for
+    # want of a width. Same shape: problems raise, with the registry's own
+    # sentences, before anything is enqueued.
+    if block["mode"].to_s == "video"
+      problems = FluxConf.validate_video(
+        model_key: block["video_model"],
+        duration_s: block["duration_s"],
+        fps: block["fps"],
+        aspect: block["aspect"],
+        resolution: block["resolution"],
+        conditioning: block["conditioning"]
+      )
+      raise FluxClient::FluxError, problems.join("; ") if problems.any?
+
+      return true
+    end
 
     model_key = block["model"].presence || FluxConf::DEFAULT_MODEL_KEY
     defaults = FluxConf.limits(model_key)
