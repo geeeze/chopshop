@@ -89,18 +89,17 @@ jobs:
         working-directory: svg
 
   # studio — the Rails app, which had NO CI at all until this job (issue #64).
-  # It is the largest surface in the repo (~1900 tests) and every studio commit
+  # It is the largest surface in the repo (~1930 tests) and every studio commit
   # used to merge with a green run that said nothing about it.
   #
-  # `continue-on-error` is deliberate and temporary: the suite is red on main
-  # for ONE known reason — the publish-guard self-check (#61), which needs a
-  # consent-gated edit under ~/.hermes — and a required job that is red for a
-  # known reason teaches everyone to ignore red. The job still reports pass/fail
-  # on every push. Flip this off (delete the two lines) the moment #61 lands.
+  # BLOCKING. It went in behind `continue-on-error` for exactly one push, while
+  # the suite was red on main for the publish-guard check (#61), which needs a
+  # consent-gated edit under ~/.hermes. That check now SKIPS where there is no
+  # on-disk skill source (absent input, like the sibling-repo parity tests), so
+  # the job is green on a fresh clone and can gate merges.
   studio:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       # The SERIES, not the exact patch: setup-ruby only builds the latest patch
