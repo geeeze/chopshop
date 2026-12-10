@@ -173,6 +173,31 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_includes error.message, "unknown video model"
   end
 
+  test "video_plan maps the frame count to conditioning and frame roles" do
+    assert_equal ["text"], RunJob.video_plan({})[:conditioning]
+    assert_equal ["img2vid"], RunJob.video_plan({ "image" => "a" })[:conditioning]
+    assert_equal ["first_last_frame"],
+                 RunJob.video_plan({ "image" => "a", "references" => ["b"] })[:conditioning]
+    plan = RunJob.video_plan({ "image" => "a", "references" => %w[b c] })
+    assert_equal ["first_last_frame", "reference_images"], plan[:conditioning]
+    assert_equal 3, plan[:frames].size
+  end
+
+  test "validate_flux_spec! accepts a first/last pick and refuses a reference set LTX lacks" do
+    ok = { "flux" => { "mode" => "video", "prompt" => "x",
+                       "video_model" => "ltx-2-3-fast-720p",
+                       "duration_s" => 4.0, "image" => "a", "references" => ["b"] } }
+    RunJob.validate_flux_spec!(ok) # no raise
+
+    refused = { "flux" => { "mode" => "video", "prompt" => "x",
+                            "video_model" => "ltx-2-3-fast-720p",
+                            "duration_s" => 4.0,
+                            "image" => "a", "references" => %w[b c] } }
+    error = assert_raises(FluxClient::FluxError) { RunJob.validate_flux_spec!(refused) }
+    assert_includes error.message, "reference_images"
+    assert_includes error.message, "does not offer"
+  end
+
   test "validate_flux_spec! still judges a plain image spec by the image rules" do
     # A raster request is NOT diverted to the video rules: an illegal width is
     # still refused by FluxConf.validate, which is the behaviour that predates

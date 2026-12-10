@@ -852,9 +852,12 @@ class RunJob < ApplicationJob
   # hand-written word keeps the record honest about what conditioned the clip.
   def run_video(job)
     cfg = job.flux_config
-    references = flux_reference_data_urls(job)
-    conditioning = Array(cfg["conditioning"]).map(&:to_s).reject(&:empty?)
-    conditioning = [references.any? ? "img2vid" : "text"] if conditioning.empty?
+    frames = flux_reference_data_urls(job)
+    plan = RunJob.video_plan(cfg)
+    conditioning = plan[:conditioning]
+    image = frames[0]
+    last_image = frames.length > 1 ? frames[-1] : nil
+    reference_images = frames.length > 2 ? frames[1..-2] : nil
 
     rendered = FluxClient.generate_video(
       job.generator_base_url,
@@ -865,7 +868,9 @@ class RunJob < ApplicationJob
       aspect: cfg["aspect"],
       resolution: cfg["resolution"],
       conditioning: conditioning,
-      image: references.first
+      image: image,
+      last_image: last_image,
+      reference_images: reference_images
     )
 
     # Cancelled while the service was rendering: drop the clip and store nothing.
@@ -886,7 +891,9 @@ class RunJob < ApplicationJob
       "aspect" => entry["aspect"] || cfg["aspect"],
       "resolution" => entry["resolution"] || cfg["resolution"],
       "conditioning" => conditioning,
-      "reference" => references.any? ? job.flux_reference_names.first : nil,
+      "first_frame" => frames.any? ? job.flux_reference_names.first : nil,
+      "last_frame" => frames.length > 1 ? job.flux_reference_names.last : nil,
+      "reference_set" => frames.length > 2 ? job.flux_reference_names[1..-2] : [],
       "seconds" => entry["seconds"]
     }.compact
 
@@ -1198,6 +1205,34 @@ class RunJob < ApplicationJob
   # behaviour puts it, with the service's own sentence) onto a flash. The
   # service's 403 stays the licence gate.
   #
+  # The conditioning a video request implies from its frames, in the order the
+  # operator gave them (`image` is the first reference, `references` follow).
+  # This is the one place that decides frames -> conditioning, so the preflight
+  # and the runner cannot disagree: a preflight that checks a different
+  # conditioning than the runner sends is how an unsupported combination slips
+  # through. The plan carries the frame roles too, so the runner maps the same
+  # list it validated.
+  #
+  #   0 frames            -> text
+  #   1 frame             -> img2vid (start frame)
+  #   2 frames            -> first_last_frame (first + last)
+  #   3+ frames           -> first_last_frame + reference_images (middle frames
+  #                         are the reference set); a model that does not offer
+  #                         reference_images refuses this in preflight, before
+  #                         anything is sent.
+  def self.video_plan(block)
+    listed = [block["image"]] + Array(block["references"])
+    listed = listed.map { |name| name.to_s.strip }.reject(&:blank?)
+    case listed.size
+    when 0 then { frames: [], conditioning: ["text"] }
+    when 1 then { frames: [listed.first], conditioning: ["img2vid"] }
+    when 2 then { frames: [listed.first, listed.last], conditioning: ["first_last_frame"] }
+    else
+      { frames: [listed.first, *listed[1..-2], listed.last],
+        conditioning: ["first_last_frame", "reference_images"] }
+    end
+  end
+
   # A width or height the spec does not carry means the MODEL'S OWN DEFAULT
   # rather than an absent value, so it is filled in from the registry's
   # defaults before the check rather than left to be refused as "required":
@@ -1215,13 +1250,14 @@ class RunJob < ApplicationJob
     # want of a width. Same shape: problems raise, with the registry's own
     # sentences, before anything is enqueued.
     if block["mode"].to_s == "video"
+      plan = RunJob.video_plan(block)
       problems = FluxConf.validate_video(
         model_key: block["video_model"],
         duration_s: block["duration_s"],
         fps: block["fps"],
         aspect: block["aspect"],
         resolution: block["resolution"],
-        conditioning: block["conditioning"]
+        conditioning: plan[:conditioning]
       )
       raise FluxClient::FluxError, problems.join("; ") if problems.any?
 
