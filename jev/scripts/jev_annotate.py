@@ -1211,20 +1211,156 @@ def build_request(
     return request
 
 
+# The API's own image limits (docs.typesafe.ai/images.md, issue #57). The API
+# REJECTS rather than resizes, so these are refusals to make here, before a whole
+# request is paid for -- not numbers to clamp to.
+#
+# `max_bytes` is the 16 MiB file limit. The two pixel bounds are the per-side
+# 280..1568 range and the 78,400..2,458,624 total. A 280x280 minimum is why a
+# thumbnail is refused; the per-side maximum is why a scanned raster usually is.
+IMAGE_LIMITS = {
+    "min_side": 280,
+    "max_side": 1568,
+    "max_bytes": 16 * 1024 * 1024,
+    "min_pixels": 78_400,
+    "max_pixels": 2_458_624,
+}
+
+
+class AssetRefused(ValueError):
+    """A picture the API would refuse, with the reason in the API's own terms.
+
+    A distinct type so a caller can record "could not send" separately from
+    "never asked" -- the distinction the captioner's failure handling already
+    keeps, and the one that stops an unevidenced answer looking like a bug.
+    """
+
+
+def _png_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from a PNG IHDR, or None if this is not a PNG.
+
+    PNG is the easy one: the IHDR chunk is REQUIRED to be first, so the width and
+    height are at fixed offsets after the 8-byte signature and the 8-byte chunk
+    header. No decoding, no dependency.
+    """
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        return None
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    return width, height
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from a JPEG SOFn marker, or None if this is not a JPEG.
+
+    Walk the marker segments until a Start-Of-Frame. SOF0..SOF15 except the four
+    that are not frames (DHT=0xC4, JPG=0xC8, DAC=0xCC) carry the dimensions at a
+    fixed offset inside the segment. Skips what it does not understand rather
+    than guessing, and returns None if it runs out -- a truncated file is "could
+    not read", never a size.
+    """
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    i = 2
+    length = len(data)
+    while i + 9 < length:
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        # Standalone markers: no length field.
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        segment_length = int.from_bytes(data[i + 2:i + 4], "big")
+        is_sof = 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC)
+        if is_sof:
+            if i + 9 > length:
+                return None
+            height = int.from_bytes(data[i + 5:i + 7], "big")
+            width = int.from_bytes(data[i + 7:i + 9], "big")
+            return width, height
+        if segment_length < 2:
+            return None
+        i += 2 + segment_length
+    return None
+
+
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) for a PNG or JPEG, by signature -- never by the caller's
+    claim, so a JPEG sent as `png` is caught here rather than by a 400."""
+    return _png_size(data) or _jpeg_size(data)
+
+
+def check_image(data: bytes, *, format: str) -> None:
+    """Refuse a picture the API would refuse, naming its own limit.
+
+    Deliberately a REFUSAL, not a resize. Resizing needs a dependency (Pillow)
+    this annotator does not have and, more importantly, would quietly change what
+    was judged -- a downscaled picture is a different question's answer. The
+    caller records the refusal so "could not send" stays distinct from "never
+    asked".
+    """
+    if len(data) > IMAGE_LIMITS["max_bytes"]:
+        raise AssetRefused(
+            f"image is {len(data)} bytes, over the API's "
+            f"{IMAGE_LIMITS['max_bytes'] // (1024 * 1024)} MiB file limit"
+        )
+    size = image_size(data)
+    if size is None:
+        raise AssetRefused(
+            "image is neither a PNG nor a JPEG this annotator can read: the API "
+            "takes PNG and JPEG only, and a {format} that does not match its "
+            "bytes is a 400".format(format=format)
+        )
+    width, height = size
+    if min(width, height) < IMAGE_LIMITS["min_side"]:
+        raise AssetRefused(
+            f"image is {width}x{height}; each side must be at least "
+            f"{IMAGE_LIMITS['min_side']}px (the API rejects, it does not resize)"
+        )
+    if max(width, height) > IMAGE_LIMITS["max_side"]:
+        raise AssetRefused(
+            f"image is {width}x{height}; each side must be at most "
+            f"{IMAGE_LIMITS['max_side']}px (the API rejects, it does not resize)"
+        )
+    pixels = width * height
+    if pixels < IMAGE_LIMITS["min_pixels"]:
+        raise AssetRefused(
+            f"image is {pixels} pixels, under the API's "
+            f"{IMAGE_LIMITS['min_pixels']} minimum"
+        )
+    if pixels > IMAGE_LIMITS["max_pixels"]:
+        raise AssetRefused(
+            f"image is {pixels} pixels, over the API's "
+            f"{IMAGE_LIMITS['max_pixels']} maximum"
+        )
+
+
 def asset_for(data: bytes, *, format: str = "png") -> dict[str, Any]:
     """One image as the service wants it: base64 in, format named, nothing else.
 
     `format` is checked against the two the API accepts rather than guessed from
     the bytes: a JPEG sent as `png` is a 400, and a 400 here fails the WHOLE
     request (there are no partial answers), so the format is a caller decision
-    recorded explicitly. Size/type VALIDATION stays out of here on purpose —
-    resizing needs the image-prep dependency decision the issue leaves open, and
-    silently shrinking a picture would change what was judged.
+    recorded explicitly.
+
+    The picture is then VALIDATED against the API's own limits and refused if it
+    breaks one (issue #57). The refusal is the design: this annotator is
+    stdlib-only, so resizing would mean a Pillow dependency, and a resized
+    picture is a different question's answer anyway. A caller that catches
+    AssetRefused records "could not send" and its reason, which is what keeps it
+    distinct from "never asked".
     """
     if format not in ("png", "jpg"):
         raise ValueError(f"assets format must be 'png' or 'jpg', got {format!r}")
     if not data:
         raise ValueError("an asset needs bytes; an empty image is not sendable")
+    check_image(data, format=format)
     return {
         "type": "image",
         "format": format,
