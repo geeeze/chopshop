@@ -54,13 +54,18 @@ class ScrapbookEditorToolsTest < ActiveSupport::TestCase
   # explanation. Two pins: the Edit affordance is emitted only for raster
   # items, and the loader itself refuses a zero-dimension image.
   test "the drawer offers Edit only on raster items" do
-    # The whole Edit button is wrapped in a !it.vector ternary so a vector
-    # item gets NO edit affordance — not a disabled or misleading one.
-    assert_match(/!it\.vector \? .*data-scrap-edit .*: ''/, js,
-      "the Edit button must be emitted only when !it.vector")
+    # The whole Edit button is wrapped in a (!it.vector && !it.video) ternary so
+    # a vector item or a CLIP gets NO edit affordance — not a disabled or
+    # misleading one. Issue #54 added the clip to the same rule: a raster editor
+    # cannot read an mp4 either.
+    assert_match(/!it\.vector && !it\.video \? .*data-scrap-edit .*: ''/, js,
+      "the Edit button must be emitted only when !it.vector && !it.video")
     # The vector flag the drawer branches on must be the one the JSON carries.
     assert_match(/vector: item\.vector\?/, Rails.root.join("app/controllers/scrapbooks_controller.rb").read,
       "the scrapbook JSON must carry item.vector so the drawer can gate on it")
+    # And the clip flag, on the same rule (#54).
+    assert_match(/video: item\.video\?/, Rails.root.join("app/controllers/scrapbooks_controller.rb").read,
+      "the scrapbook JSON must carry item.video so the drawer can render a clip")
   end
 
   test "the editor loader refuses a zero-dimension image instead of a 1x1 canvas" do

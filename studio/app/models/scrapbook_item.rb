@@ -17,7 +17,10 @@ class ScrapbookItem < ActiveRecord::Base
   # variations grid via the local-upload route — it has no runner file behind it.
   # `svg` is a VECTOR artefact: a composite the studio composed as vectors (never
   # rasterised and re-traced). See #vector?.
-  KINDS = %w[source invert candidate proof upload flux svg].freeze
+  # `video` is a CLIP (#54): a video job's deliverable, saved from its record
+  # page. Like `flux` it lives in storage/uploads and has no runner file behind
+  # it, so it arrives through save_upload rather than the runner-fetch create.
+  KINDS = %w[source invert candidate proof upload flux svg video].freeze
 
   # `sha256` is the CHECKSUM AT CREATION: the digest of the exact bytes this row
   # stored. It travels onto the event log so a ranker can key an artifact by its
@@ -34,6 +37,14 @@ class ScrapbookItem < ActiveRecord::Base
   # not, so the kind alone cannot answer this.
   def vector?
     kind == "svg" || File.extname(file.to_s).downcase == ".svg"
+  end
+
+  # A CLIP (#54). The extension is the tell for the same reason vector? uses it:
+  # the KIND says where an item came from, and a saved video may arrive as an
+  # `upload` from an older name, so the bytes' own extension has to answer when
+  # the grid decides whether to render <video> or <img>.
+  def video?
+    %w[.mp4 .webm].include?(File.extname(file.to_s).downcase)
   end
 
   def stored_path

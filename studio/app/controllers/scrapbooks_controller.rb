@@ -10,7 +10,11 @@ class ScrapbooksController < ApplicationController
     ".png"  => "image/png",
     ".jpg"  => "image/jpeg",
     ".jpeg" => "image/jpeg",
-    ".pdf"  => "application/pdf"
+    ".pdf"  => "application/pdf",
+    # A favourited clip (#54). Served by the scrapbook's own file route, so the
+    # copy plays after the job it came from is deleted.
+    ".mp4"  => "video/mp4",
+    ".webm" => "video/webm"
   }.freeze
 
   def index
@@ -316,6 +320,10 @@ class ScrapbooksController < ApplicationController
     return "proof"     if name.end_with?(".proof.png") || name.match?(/-proof-\d+\.png\z/)
     return "candidate" if name.start_with?("candidate_") || name.match?(/-candidate-\d+\.svg\z/)
     return "flux"      if name.start_with?("flux_")
+    # A saved clip (#54). Recognised by extension rather than prefix: the
+    # annotator names them video_<hex>.mp4, but a re-favourited one keeps its
+    # original name, and the extension is the fact that survives both.
+    return "video"     if %w[.mp4 .webm].include?(File.extname(name).downcase)
 
     "upload"
   end
@@ -330,6 +338,11 @@ class ScrapbooksController < ApplicationController
       # this whole document, so the composite builder can mark a dragged SVG
       # layer as vector without re-deriving it from the name.
       vector: item.vector?,
+      # Whether the stored bytes are a CLIP (#54). The sidebar's grid renders a
+      # <video> rather than an <img> for one, and the raster editor is not
+      # offered for it — same rule the vector flag follows, for the same reason:
+      # an affordance that cannot work on these bytes is worse than none.
+      video: item.video?,
       size: size, created_at: item.created_at
     }
   end

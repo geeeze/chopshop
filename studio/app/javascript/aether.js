@@ -1218,7 +1218,9 @@ import "graph";
       html += '<div class="scrap-item" data-scrap-id="' + csEsc(it.id) + '">' +
         '<div class="scrap-thumb-wrap">' +
         '<button type="button" class="scrap-thumb" draggable="true" data-scrap-item="' + csEsc(JSON.stringify(it)) + '" data-scrap-view data-url="' + csEsc(it.url) + '" data-name="' + csEsc(it.name) + '" data-scrap-job="' + csEsc(it.job_id) + '" title="' + csEsc(it.name) + ' — view">' +
-        '<img src="' + csEsc(it.url) + '" alt="' + csEsc(it.name) + '" loading="lazy">' +
+        (it.video
+          ? '<video src="' + csEsc(it.url) + '" muted playsinline preload="metadata" title="' + csEsc(it.name) + '"></video>'
+          : '<img src="' + csEsc(it.url) + '" alt="' + csEsc(it.name) + '" loading="lazy">') +
         '</button>' +
         '<button type="button" class="scrap-remove" data-scrap-delete data-id="' + csEsc(it.id) + '" data-name="' + csEsc(it.name) + '" title="Remove from scrapbook" aria-label="Remove ' + csEsc(it.name) + '">&times;</button>' +
         '</div>' +
@@ -1229,12 +1231,12 @@ import "graph";
         // attribute is named after: data-scrap-trace is the internal handle and
         // the handler opens the Run Job form (scrapbooks#use), which never
         // traces anything. The operator reads the word, not the attribute.
-        '<button type="button" class="btn btn-secondary btn-sm" data-scrap-trace data-id="' + csEsc(it.id) + '" title="Use this item as the source for a new job">Use as source</button>' +
+        (!it.video ? '<button type="button" class="btn btn-secondary btn-sm" data-scrap-trace data-id="' + csEsc(it.id) + '" title="Use this item as the source for a new job">Use as source</button>' : '') +
         // The editor is a raster tool (crop/cut/paste/erase/hue): there is
         // nothing to edit on a vector. Offer Edit only for raster items — a
         // dimension-less SVG would load as 0x0 and silently become a 1x1
         // canvas. No disabled placeholder, no misleading affordance.
-        (!it.vector ? '<button type="button" class="btn btn-secondary btn-sm" data-scrap-edit data-url="' + csEsc(it.url) + '" data-name="' + csEsc(it.name) + '" title="Edit — crop, erase, colour shift">Edit</button>' : '') +
+        (!it.vector && !it.video ? '<button type="button" class="btn btn-secondary btn-sm" data-scrap-edit data-url="' + csEsc(it.url) + '" data-name="' + csEsc(it.name) + '" title="Edit — crop, erase, colour shift">Edit</button>' : '') +
         '</div>' +
         '</div>';
     });
