@@ -9,15 +9,18 @@ optional and nothing here is a placeholder.
 | `/models` | GET | the four registries: models, LoRA modifiers, VAE swaps, video | no |
 | `/generate` | POST | text → image(s) | yes |
 | `/edit` | POST | image(s) + text → image(s) | yes |
-| `/video_generate` | POST | text (+ optional start image) → video | not built yet (501) |
+| `/video_generate` | POST | text (+ optional start image) → video | no model registered yet (400 today; 501 once wired but unwired) |
 | `/files/<name>` | GET | one generated PNG, by basename | no |
 | `/unload` | POST | free the loaded model, taking the engine lock | no |
 
 Seven is the count `server.py` actually serves (six exact matches plus the
 `/files/` prefix). `/video_generate` landed with issue #52 as the V1 slice of
 the video chain: the route, its validation and the `video_models` registry
-exist, but **no video model is registered and no engine is wired**, so a legal
-request answers `501 not_implemented`. See "`POST /video_generate`" below.
+exist, but **no video model is registered and no engine is wired**. An empty
+registry means every POST answers `400` naming what *is* registered ("none yet
+(issue #52 draft tier unchosen)"); the `501 not_implemented` branch is only
+reachable once an entry exists without an engine. See "`POST /video_generate`"
+below.
 
 There is **no `/load` route**: a model is loaded implicitly by the first
 `/generate` or `/edit` that asks for it, and switching models is the same
@@ -837,7 +840,9 @@ Wan 3.0 480p — is the operator's). So today:
 - a registered model with a request that names a field it does not offer is a
   `400` carrying every problem at once, in the model's own words;
 - a registered model with a legal request is a **`501 not_implemented`**, because
-  "no such model" and "not built" must stay distinguishable to a caller.
+  "no such model" and "not built" must stay distinguishable to a caller — but
+  today no model is registered, so that branch is unreachable and every request
+  stops at the `400` above;
 
 | field | type | default | notes |
 |---|---|---|---|
