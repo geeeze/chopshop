@@ -859,9 +859,22 @@ class RunJob < ApplicationJob
     last_image = frames.length > 1 ? frames[-1] : nil
     reference_images = frames.length > 2 ? frames[1..-2] : nil
 
-    rendered = FluxClient.generate_video(
-      job.generator_base_url,
-      prompt: job.flux_prompt,
+      sources = cfg["source_prompts"]
+      sources = sources.map { |s| s.to_s.strip }.reject(&:empty?) if sources.is_a?(Array)
+      plan_result = nil
+      prompt = job.flux_prompt
+      if sources && sources.length >= 2
+        # The per-request planning layer (#68): the picked items' prompts become one
+        # merged prompt + an ordered shot list. When it is absent (no source_prompts
+        # in the spec) the operator's prompt is used as-is; when it is present and
+        # the planner fails, the job fails rather than silently concatenating.
+        plan_result = VideoPlanClient.synthesize(sources)
+        prompt = plan_result.prompt
+      end
+
+      rendered = FluxClient.generate_video(
+        job.generator_base_url,
+        prompt: prompt,
       model: cfg["video_model"],
       duration_s: cfg["duration_s"],
       fps: cfg["fps"],
@@ -894,6 +907,8 @@ class RunJob < ApplicationJob
       "first_frame" => frames.any? ? job.flux_reference_names.first : nil,
       "last_frame" => frames.length > 1 ? job.flux_reference_names.last : nil,
       "reference_set" => frames.length > 2 ? job.flux_reference_names[1..-2] : [],
+      "shot_list" => plan_result&.shots,
+      "plan_rationale" => plan_result&.rationale,
       "seconds" => entry["seconds"]
     }.compact
 

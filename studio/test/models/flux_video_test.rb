@@ -237,4 +237,41 @@ class FluxVideoTest < ActiveSupport::TestCase
   ensure
     cleanup_test_uploads("video_*")
   end
+
+  test "run_video plans the picked prompts and records the shot list" do
+    job = Job.create!(name: "clip", runner: "flux", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "operator prompt",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0,
+                                          "source_prompts" => ["one", "two"] } })
+    job.update!(state: "running")
+    fake = { name: "clip-1.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: {}, entry: { "model" => "synthetic-draft", "duration_s" => 4.0,
+                                "fps" => 24 } }
+    captured = {}
+    original_generate = FluxClient.method(:generate_video)
+    original_plan = VideoPlanClient.method(:synthesize)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **kw| captured[:kw] = kw; fake }
+    VideoPlanClient.define_singleton_method(:synthesize) do |sources, **_|
+      captured[:sources] = sources
+      VideoPlanClient::Result.new(prompt: "merged", shots: ["s1"], rationale: "r")
+    end
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original_generate)
+      VideoPlanClient.singleton_class.send(:remove_method, :synthesize)
+      VideoPlanClient.define_singleton_method(:synthesize, original_plan)
+    end
+
+    assert_equal ["one", "two"], captured[:sources]
+    assert_equal "merged", captured[:kw][:prompt]
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal ["s1"], rendered["shot_list"]
+    assert_equal "r", rendered["plan_rationale"]
+  ensure
+    cleanup_test_uploads("video_*")
+  end
 end
