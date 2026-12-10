@@ -91,7 +91,40 @@ class FluxVideoTest < ActiveSupport::TestCase
     problems = FluxConf.validate_video(model_key: "nope")
     assert_equal 1, problems.size
     assert_includes problems.first, "unknown video model"
-    assert_includes problems.first, "draft tier unchosen"
+    assert_includes problems.first, "ltx-2-3-fast-720p"
+  end
+
+  test "the registered LTX entry is the operator tier and carries its constraints" do
+    entry = FluxConf::VIDEO_MODELS["ltx-2-3-fast-720p"]
+    assert entry
+    assert_equal "ltx-2-3-fast", entry["provider_model"]
+    assert_equal "serverless_api", entry["access_mode"]
+    assert_equal "draft", entry["price_class"]
+    assert_equal 20, entry["duration_cap_s"]
+    assert_equal ["720p"], entry["resolutions"]
+    assert_equal [24, 25], entry["fps_allowed"]
+    assert_equal %w[16:9 9:16], entry["aspects"]
+    assert_equal %w[text img2vid], entry["conditioning"]
+
+    assert_empty FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", duration_s: 20, fps: 24,
+      aspect: "16:9", resolution: "720p")
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", duration_s: 21).first, "exceeds the 20s cap"
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", fps: 30).first, "fps 30 is not offered"
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", aspect: "1:1").first, "is not offered"
+    assert_includes FluxConf.validate_video(
+      model_key: "ltx-2-3-fast-720p", resolution: "1080p").first, "is not offered"
+  end
+
+  test "the video_generate template offers the registered model lever" do
+    tpl = PipelineConf::TEMPLATES["video_generate"]
+    assert_includes tpl[:levers], "flux_video_model"
+    bound = PipelineConf::BOUNDS["flux_video_model"]
+    assert_equal :enum, bound[:type]
+    assert_includes bound[:values], "ltx-2-3-fast-720p"
   end
 
   # -- the template ---------------------------------------------------------

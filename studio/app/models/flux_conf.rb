@@ -1535,10 +1535,27 @@ class FluxConf
   # on this side, so a typo cannot become a capability.
   VIDEO_CONDITIONING = %w[text img2vid first_last_frame reference_images].freeze
 
-  # key -> entry, each entry carrying exactly VIDEO_FIELDS. Empty until the
-  # draft tier is chosen (see above); the Run Job `video_generate` template
-  # and RunJob#run_video already read through it.
-  VIDEO_MODELS = {}.freeze
+  # key -> entry, each entry carrying exactly VIDEO_FIELDS. The first entry
+  # is LTX-2.3 Fast at 720p, the operator's chosen draft tier (issue #52);
+  # it mirrors the service's VideoModelSpec field for field, and the parity
+  # test pins the key list. Constraints are the verified ones from the
+  # LTX-2.3 support matrix: 720p only, 24/25 fps, 6-20s, 16:9 and 9:16.
+  VIDEO_MODELS = {
+      "ltx-2-3-fast-720p" => {
+          "key" => "ltx-2-3-fast-720p",
+          "provider_model" => "ltx-2-3-fast",
+          "access_mode" => "serverless_api",
+          "price_class" => "draft",
+          "duration_cap_s" => 20,
+          "resolutions" => %w[720p],
+          "fps_allowed" => [24, 25],
+          "aspects" => %w[16:9 9:16],
+          "conditioning" => %w[text img2vid],
+          "notes" => "LTX-2.3 Fast via the LTX API (api.ltx.io), $0.03/s at " \
+                     "720p, 24/25 fps, 6-20s, 16:9 and 9:16. 720p-only; " \
+                     "1080p/1440p/4K are separate entries.",
+      },
+  }.freeze
 
   class << self
     # A video entry by key, or nil. Strict like #model_for, NOT lenient like

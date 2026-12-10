@@ -815,12 +815,32 @@ class VideoModelSpec:
     notes: str = ""
 
 
-#: No entry yet BY DESIGN: the draft-tier decision is the operator's, and an
-#: invented entry would publish unverified constraints (this module's whole
-#: rule is that a registry field is a verified fact). Adding the first entry
-#: is the entire remaining step for the model choice; everything that reads
-#: this dict already handles whichever entry lands here.
-VIDEO_MODELS: dict[str, VideoModelSpec] = {}
+#: The first entry: LTX-2.3 Fast at 720p, the operator's chosen draft tier
+#: (issue #52). Verified against the LTX-2.3 support matrix (2026-10-12):
+#: 720p only, 24/25 fps, durations 6-20s, 16:9 (1280x720) and 9:16
+#: (720x1280). Text-to-video and image-to-video are both offered; V1 sends
+#: one start image, so run_video derives `img2vid` when a reference is
+#: present and `text` otherwise. 4K/1440p are deliberately NOT declared:
+#: this entry is 720p, and a 720p-only entry cannot be asked for more. The
+#: provider model id is pinned to ltx-2-3-fast rather than a moving target.
+VIDEO_MODELS: dict[str, VideoModelSpec] = {
+    "ltx-2-3-fast-720p": VideoModelSpec(
+        key="ltx-2-3-fast-720p",
+        provider_model="ltx-2-3-fast",
+        access_mode="serverless_api",
+        price_class="draft",
+        duration_cap_s=20.0,
+        resolutions=("720p",),
+        fps_allowed=(24, 25),
+        aspects=("16:9", "9:16"),
+        conditioning=("text", "img2vid"),
+        notes="LTX-2.3 Fast via the LTX API (api.ltx.io, /v2/image-to-video "
+              "or /v2/text-to-video), $0.03/s at 720p, 24/25 fps, 6-20s, "
+              "16:9 and 9:16. Serverless, so no local footprint. The entry "
+              "is 720p-only; 1080p/1440p/4K are separate entries with their "
+              "own duration coupling (1440p/4K top out at 10s).",
+    ),
+}
 
 
 def video_models_as_dict() -> list[dict]:

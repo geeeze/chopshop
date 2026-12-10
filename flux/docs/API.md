@@ -9,18 +9,18 @@ optional and nothing here is a placeholder.
 | `/models` | GET | the four registries: models, LoRA modifiers, VAE swaps, video | no |
 | `/generate` | POST | text → image(s) | yes |
 | `/edit` | POST | image(s) + text → image(s) | yes |
-| `/video_generate` | POST | text (+ optional start image) → video | no model registered yet (400 today; 501 once wired but unwired) |
+| `/video_generate` | POST | text (+ optional start image) → video | LTX-2.3 Fast 720p (200 + MP4); 400 / 502 upstream |
 | `/files/<name>` | GET | one generated PNG, by basename | no |
 | `/unload` | POST | free the loaded model, taking the engine lock | no |
 
 Seven is the count `server.py` actually serves (six exact matches plus the
 `/files/` prefix). `/video_generate` landed with issue #52 as the V1 slice of
 the video chain: the route, its validation and the `video_models` registry
-exist, but **no video model is registered and no engine is wired**. An empty
-registry means every POST answers `400` naming what *is* registered ("none yet
-(issue #52 draft tier unchosen)"); the `501 not_implemented` branch is only
-reachable once an entry exists without an engine. See "`POST /video_generate`"
-below.
+exist, and the first entry — LTX-2.3 Fast at 720p — is registered with its
+engine wired (the LTX client in `chopshop_flux/ltx.py`). A legal request
+submits to api.ltx.io and returns the MP4; an unknown key is a 400 and an
+upstream failure is a 502 carrying the provider's message. See
+"`POST /video_generate`" below.
 
 There is **no `/load` route**: a model is loaded implicitly by the first
 `/generate` or `/edit` that asks for it, and switching models is the same
@@ -830,19 +830,18 @@ a `400`.
 ## `POST /video_generate`
 
 Text, and optionally one start image, to a video clip. This route landed with
-**issue #52** as the V1 slice of the video chain: the contract, its validation
-and the `video_models` registry are here, but **no video model is registered and
-no engine is wired yet** (the draft-tier choice — LTX-2.3 Fast, H3 Max Turbo, or
-Wan 3.0 480p — is the operator's). So today:
+**issue #52** as the V1 slice of the video chain. The first entry — LTX-2.3
+Fast at 720p — is registered and its engine is wired (the stdlib LTX client),
+so today:
 
 - an unknown or missing `model` is a `400` naming the video models that *are*
-  registered (currently none: "none yet (issue #52 draft tier unchosen)");
+  registered (`ltx-2-3-fast-720p`);
 - a registered model with a request that names a field it does not offer is a
   `400` carrying every problem at once, in the model's own words;
-- a registered model with a legal request is a **`501 not_implemented`**, because
-  "no such model" and "not built" must stay distinguishable to a caller — but
-  today no model is registered, so that branch is unreachable and every request
-  stops at the `400` above;
+- a registered model with a legal request is a `200` whose `video` names the
+  MP4, which `/files/<name>` serves; an upstream failure (auth, credits, content
+  filter) is a `502` with the provider's own message, so "no such model",
+  "bad request" and "provider said no" stay distinguishable.
 
 | field | type | default | notes |
 |---|---|---|---|

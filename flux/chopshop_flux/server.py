@@ -20,11 +20,13 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import SERVICE_NAME, __version__, config
 from .guard import GpuContention
+from .ltx import LtxClient, LtxError
 from .models import (ModelError, VIDEO_MODELS, all_as_dict,
                      validate_video_request, video_models_as_dict)
 from .modifiers import all_as_dict as modifiers_as_dict
@@ -280,11 +282,40 @@ class FluxHandler(BaseHTTPRequestHandler):
                 )
                 if problems:
                     raise ModelError("; ".join(problems))
-                return self._error(
-                    HTTPStatus.NOT_IMPLEMENTED,
-                    f"video model {spec.key} is registered but no engine is "
-                    f"wired for access_mode {spec.access_mode!r} yet",
-                    "not_implemented")
+                if spec.access_mode != "serverless_api":
+                    return self._error(
+                        HTTPStatus.NOT_IMPLEMENTED,
+                        f"video model {spec.key} is registered but no engine is "
+                        f"wired for access_mode {spec.access_mode!r} yet",
+                        "not_implemented")
+                try:
+                    result = LtxClient().generate(
+                        prompt=payload.get("prompt") or "",
+                        image=payload.get("image"),
+                        duration_s=payload.get("duration_s"),
+                        resolution=payload.get("resolution"),
+                        fps=payload.get("fps"),
+                        aspect=payload.get("aspect"),
+                    )
+                except LtxError as exc:
+                    # The provider's own message, recorded as an upstream
+                    # failure: a 402/limit or a content filter must read as
+                    # what it is, not as a broken studio.
+                    return self._error(HTTPStatus.BAD_GATEWAY, str(exc),
+                                      "upstream_error")
+                name = "%s-%s.mp4" % (spec.key, result["job_id"])
+                with open(os.path.join(self.engine.out_dir, name), "wb") as handle:
+                    handle.write(result["bytes"])
+                return self._send(HTTPStatus.OK, {
+                    "video": {
+                        "name": name,
+                        "bytes": len(result["bytes"]),
+                        "content_type": "video/mp4",
+                        "model": spec.key,
+                        "provider": "ltx",
+                        "job_id": result["job_id"],
+                    }
+                })
             if path == "/unload":
                 _release(self.engine)
                 return self._send(HTTPStatus.OK, {"unloaded": True,
@@ -333,7 +364,8 @@ class FluxHandler(BaseHTTPRequestHandler):
                                "not_found")
         with open(target, "rb") as handle:
             body = handle.read()
-        ctype = "image/png" if target.endswith(".png") else "application/octet-stream"
+        ctype = "image/png" if target.endswith(".png") else \
+              "video/mp4" if target.endswith(".mp4") else "application/octet-stream"
         return self._send_bytes(HTTPStatus.OK, body, ctype)
 
 
