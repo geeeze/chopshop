@@ -43,5 +43,12 @@ COPY scripts/caption_serve.py /app/caption_serve.py
 # connection), and the service REFUSES to bind off loopback without
 # CAPTION_API_KEY. So this image run bare needs the key set; with it unset the
 # container exits naming the variable, which is the honest failure.
+# HEALTHCHECK (#38): the captioner's own /health, which is answered BEFORE
+# the auth check (do_GET handles it first), so an unauthenticated probe is
+# correct. python3 is baked in. The start period is long because the model
+# loads at first use, not at boot.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=120s --retries=3 \
+  CMD python3 -c "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8798/health',timeout=8).status==200 else 1)" \
+    || exit 1
 EXPOSE 8798
 CMD ["python3", "/app/caption_serve.py"]

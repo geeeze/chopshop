@@ -33,5 +33,11 @@ RUN pip install --no-cache-dir torch==2.14.0 --index-url https://download.pytorc
 # A bare `podman run <img> <cmd>` passes <cmd> as ARGS to laya-serve, which
 # boots the server and tries to preload checkpoints (network!) instead of
 # running your command.
+# HEALTHCHECK (#38): laya-serve answers /health. The image has no curl and
+# no shell worth probing with, but python3 is present (the torch/laya wheels
+# bring it), so the probe is a one-line urllib call. Long start period: the
+# 421M checkpoint streams from the mounted cache at load time.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=180s --retries=3 \
+  CMD ["python3", "-c", "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8797/health',timeout=8).status==200 else 1)"]
 EXPOSE 8797
 ENTRYPOINT ["laya-serve"]

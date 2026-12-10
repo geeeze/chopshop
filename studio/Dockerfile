@@ -68,4 +68,8 @@ EXPOSE 3001
 # publishes it as 127.0.0.1:3001 so it stays loopback-only to the host, exactly
 # like the native unit.  Solid Queue runs in-Puma when SOLID_QUEUE_IN_PUMA is
 # set in the environment.
+# HEALTHCHECK (#38): Rails' own /up -- the route `rails_health_check`
+# already names. curl is baked into this image (see the apt line above).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3001/up || exit 1
 CMD ["bundle", "exec", "puma", "-C", "config/puma.rb", "-b", "tcp://0.0.0.0:3001"]

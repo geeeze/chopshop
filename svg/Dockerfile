@@ -61,4 +61,10 @@ ENV HOME=/root
 #   docker compose run --rm chopshop ./front_pipeline.sh 00_source/art.png
 #   docker compose run --rm chopshop .venv/bin/python scripts/im_filters.py \
 #       00_source/art.png --contact-sheet
+# HEALTHCHECK (#38): the runner's own /health. The venv python is baked
+# in and needs no third-party module for this probe, so the check works
+# even before the pipeline deps finish importing.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD .venv/bin/python -c "import os,urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8787/health',timeout=4).status==200 else 1)" \
+    || exit 1
 CMD ["/bin/bash"]

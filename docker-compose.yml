@@ -44,6 +44,21 @@
 # is gitignored (template: `.env.example`).  The two services that do not run in
 # this stack -- flux and the decision model, both on the GPU box -- are the only
 # ones that need an address at all.
+#
+# HEALTHCHECKS, AND WHAT A TOKEN-BEARING DEPLOYMENT CHANGES (#38)
+# ----------------------------------------------------------------
+# Every service's healthcheck probes its own unauthenticated health endpoint,
+# which is correct because each endpoint short-circuits to public while its
+# token is UNSET -- and the tracked default leaves RUNNER_TOKEN / MOCK_TOKEN /
+# the service tokens empty.  Set a token in `.env` and the probe gets a 401 and
+# the container reports unhealthy; that is honest, not a false alarm.  The
+# remedy is a token-bearing probe, e.g. for the runner:
+#     test: ["CMD", ".venv/bin/python", "-c", "import os,urllib.request as u;\\
+#             r=u.Request('http://127.0.0.1:8787/health',\\
+#                         headers={'Authorization':'Bearer '+os.environ['RUNNER_TOKEN']});\\
+#             raise SystemExit(0 if u.urlopen(r,timeout=4).status==200 else 1)"]
+# `docker compose ps` shows the health state; `depends_on: condition:
+# service_healthy` is what makes the studio WAIT for runner and bp.
 
 name: chopshop
 
@@ -96,9 +111,17 @@ services:
       - "${STUDIO_LOG_DIR:-./data/studio-log}:/app/log"
       # READ-ONLY: the runner writes, the studio reads.
       - "${RUNNER_JOBS_DIR_HOST:-./data/runner-jobs}:/srv/runner-jobs:ro"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3001/up"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
     depends_on:
-      - runner
-      - bp
+      runner:
+        condition: service_healthy
+      bp:
+        condition: service_healthy
 
   # -- trace + validate -------------------------------------------------------
   runner:
@@ -138,6 +161,12 @@ services:
       JEV_ANNOTATOR: ${JEV_ANNOTATOR:-}
       JEV_ENDPOINT: http://gateway:8799/v1/systemone
       JEV_MODEL: ${JEV_MODEL:-typed-decisions}
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8787/health',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     volumes:
       - "${RUNNER_JOBS_DIR_HOST:-./data/runner-jobs}:/data/jobs"
       # READ-ONLY: the studio owns this tree.
@@ -163,6 +192,12 @@ services:
       CHOPSHOP_BLENDER_OUT_DIR: /app/blender_out
     volumes:
       - "${BP_RENDER_DIR:-./data/bp-renders}:/app/blender_out"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8796/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
   # -- the pipeline, as a one-shot tool ---------------------------------------
   pipeline:
@@ -203,6 +238,12 @@ services:
       MOCK_BIND: "0.0.0.0"
     volumes:
       - "${MOCK_ARTIFACTS_DIR:-./data/mock-artifacts}:/tmp/chopshop-mock"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8790/health',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
 
   # -- the captioner (image -> text, for Jev's `image_visible` evidence) ------
   # Behind a profile because starting this is a QUALITY decision, never a
@@ -250,6 +291,13 @@ services:
       TRANSFORMERS_OFFLINE: ${TRANSFORMERS_OFFLINE:-0}
     volumes:
       - "${CAPTION_CACHE_DIR:-./data/hf-cache}:/var/cache/huggingface"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8798/health',timeout=8).status==200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      # long start period: the model loads on the first request, not at boot
+      start_period: 120s
+      retries: 3
 
   # -- generation (needs the GPU) --------------------------------------------
   flux:

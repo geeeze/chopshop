@@ -48,4 +48,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-pip \
 # docker-compose.override.yml), falling back to the base python3 (serves but
 # cannot generate). Same CLI as the host unit: `<python> -m chopshop_flux serve`.
 EXPOSE 8795
+
+# HEALTHCHECK (#38): flux's own /health, which is a PUBLIC route
+# (PUBLIC_ROUTES in chopshop_flux/server.py). python3 is baked in.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python3 -c "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8795/health',timeout=4).status==200 else 1)" \
+    || exit 1
 CMD ["sh", "-c", "exec \"${CHOPSHOP_FLUX_PYTHON:-python3}\" -m chopshop_flux serve"]

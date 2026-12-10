@@ -28,4 +28,10 @@ ENV MOCK_PORT=8790 \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8790
+# HEALTHCHECK (#38): the mock's own /health, the same route the real
+# runner answers. Unauthenticated while MOCK_TOKEN is unset, which is the
+# tracked default.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import urllib.request as u;raise SystemExit(0 if u.urlopen('http://127.0.0.1:8790/health',timeout=4).status==200 else 1)" \
+    || exit 1
 CMD ["python", "runner.py"]

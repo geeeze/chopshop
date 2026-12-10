@@ -60,4 +60,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-pip \
 # via compose (published as 127.0.0.1:8796) so it stays loopback-only, exactly
 # like the native unit did.
 EXPOSE 8796
+# HEALTHCHECK (#38): bp's own /health. /health is a PUBLIC route
+# (PUBLIC_ROUTES in chopshop_bp/server.py), so no token is needed; wget is
+# baked into this image.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8796/health || exit 1
 CMD ["python3", "cli.py", "serve", "--bind", "0.0.0.0", "--port", "8796"]
