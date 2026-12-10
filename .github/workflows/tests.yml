@@ -103,11 +103,12 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
-      # Pinned rather than read from studio/.ruby-version: setup-ruby looks for
-      # that file at the REPO root, and this one lives one directory down.
+      # The SERIES, not the exact patch: setup-ruby only builds the latest patch
+      # of each series for newer runner images, so "3.3.8" 404s on ubuntu-26.04
+      # while "3.3" resolves to whatever 3.3.x that image has.
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.3.8"
+          ruby-version: "3.3"
           bundler-cache: true
           working-directory: studio
       - name: Prepare the test database
