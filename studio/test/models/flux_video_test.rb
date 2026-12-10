@@ -254,6 +254,36 @@ class FluxVideoTest < ActiveSupport::TestCase
     cleanup_test_uploads("video_*")
   end
 
+  test "run_video prefers a provider-reported cost over the price arithmetic" do
+    job = Job.create!(name: "clip-cost", runner: "flux", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "a kite",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0 } })
+    job.update!(state: "running")
+    fake = { name: "clip-2.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: { "video" => { "cost_usd" => 1.25,
+                                  "cost_source" => "provider reported" } },
+             entry: { "model" => "synthetic-draft", "duration_s" => 4.0,
+                      "fps" => 24 } }
+    original = FluxClient.method(:generate_video)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **_k| fake }
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original)
+    end
+
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal 1.25, rendered["cost_usd"],
+                 "a provider-reported cost is recorded verbatim"
+    assert_equal "provider reported", rendered["cost_source"],
+                 "and labelled as reported, not as price arithmetic"
+  ensure
+    cleanup_test_uploads("video_*")
+  end
+
   test "run_video plans the picked prompts and records the shot list" do
     job = Job.create!(name: "clip", runner: "flux", source_kind: "raster",
                       input_path: "a.png",

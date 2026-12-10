@@ -308,16 +308,19 @@ class FluxHandler(BaseHTTPRequestHandler):
                 name = "%s-%s.mp4" % (spec.key, result["job_id"])
                 with open(os.path.join(self.engine.out_dir, name), "wb") as handle:
                     handle.write(result["bytes"])
-                return self._send(HTTPStatus.OK, {
-                    "video": {
-                        "name": name,
-                        "bytes": len(result["bytes"]),
-                        "content_type": "video/mp4",
-                        "model": spec.key,
-                        "provider": "ltx",
-                        "job_id": result["job_id"],
-                    }
-                })
+                video = {
+                    "name": name,
+                    "bytes": len(result["bytes"]),
+                    "content_type": "video/mp4",
+                    "model": spec.key,
+                    "provider": "ltx",
+                    "job_id": result["job_id"],
+                }
+                if (isinstance(result.get("cost_usd"), (int, float))
+                        and not isinstance(result.get("cost_usd"), bool)):
+                    video["cost_usd"] = result["cost_usd"]
+                    video["cost_source"] = result["cost_source"]
+                return self._send(HTTPStatus.OK, {"video": video})
             if path == "/unload":
                 _release(self.engine)
                 return self._send(HTTPStatus.OK, {"unloaded": True,

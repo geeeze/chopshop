@@ -863,7 +863,6 @@ class RunJob < ApplicationJob
       sources = sources.map { |s| s.to_s.strip }.reject(&:empty?) if sources.is_a?(Array)
       plan_result = nil
       prompt = job.flux_prompt
-      cost = VideoCost.estimate(cfg)
       if sources && sources.length >= 2
         # The per-request planning layer (#68): the picked items' prompts become one
         # merged prompt + an ordered shot list. When it is absent (no source_prompts
@@ -887,7 +886,20 @@ class RunJob < ApplicationJob
       reference_images: reference_images
     )
 
-    # Cancelled while the service was rendering: drop the clip and store nothing.
+          # A provider that reported its own spend wins over price arithmetic; the
+      # source label keeps the two from being confused. When it reported none,
+      # the recorded rate is used as before.
+      reported = rendered[:meta]["video"] || {}
+      reported_cost = reported["cost_usd"]
+      cost = if reported_cost.is_a?(Numeric) && reported_cost.to_f >= 0
+        { cost_usd: reported_cost.to_f, duration_s: cfg["duration_s"].to_f,
+          basis: reported["cost_source"] || "provider reported",
+          source: "provider reported" }
+      else
+        VideoCost.estimate(cfg)
+      end
+
+      # Cancelled while the service was rendering: drop the clip and store nothing.
     return if job.reload.state != "running"
 
     uploads = Rails.root.join("storage", "uploads")

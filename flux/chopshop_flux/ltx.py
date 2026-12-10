@@ -190,13 +190,24 @@ class LtxClient:
                     raise LtxError("ltx: job %s completed with no video_url: %r"
                                    % (job_id, status))
                 body_bytes = self._get_bytes(url)
-                return {
+                returned = {
                     "bytes": body_bytes,
                     "job_id": job_id,
                     "endpoint": endpoint,
                     "model": MODEL,
                     "video_url": url,
                 }
+                # A provider that reports its own spend is recorded verbatim
+                # when it does; the studio prefers this over price arithmetic
+                # and labels the source. Nothing here invents a number when
+                # the provider reports none.
+                usage = status.get("usage") or result.get("usage") or {}
+                reported = result.get("cost_usd") or usage.get("cost_usd") or usage.get("cost")
+                if (isinstance(reported, (int, float))
+                        and not isinstance(reported, bool) and reported >= 0):
+                    returned["cost_usd"] = float(reported)
+                    returned["cost_source"] = "provider reported"
+                return returned
             if state in ("failed", "error", "content_filtered_error",
                          "insufficient_funds_error"):
                 raise LtxError("ltx job %s failed: %s"
