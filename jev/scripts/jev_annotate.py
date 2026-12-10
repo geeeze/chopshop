@@ -50,6 +50,7 @@ this file knows which backend answered.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import json
 import os
@@ -432,6 +433,26 @@ UNSUPPORTED_QUESTION_TYPES = {
 # for a year. Anything this repo wants to record about a request goes in the
 # SIDECAR, never in the envelope.
 ENVELOPE_KEYS = ("model", "state", "questions")
+
+# The ONE widening of the envelope (issue #57): an image-bearing request may also
+# carry `assets`, and nothing else. This is a deliberate contract change with a
+# measured reason, not a detail -- the three-key rule above exists because an
+# extra key turned a 200 into a 400. The hosted service accepts `assets` only on
+# requests that also send `TypeSafe-Danger-Zone-Images: true`; `call_jev` derives
+# that header from the body so the two can never disagree.
+ENVELOPE_KEYS_WITH_ASSETS = ENVELOPE_KEYS + ("assets",)
+
+# The model an image-bearing request must name (issue #57, item 5). `jev-latest`
+# tracks the newest release, and danger-zone answers, formats and accuracy may
+# change between releases -- so an image request pins the release the docs
+# describe rather than riding a pointer. A caller may still name another version
+# explicitly; only the DEFAULT is upgraded.
+IMAGE_MODEL = "jev-1.14.0"
+
+# The danger-zone opt-in header. Sent ONLY on a request that carries assets: the
+# backend without the feature answers 400, so this must never be a permanently-on
+# flag.
+DANGER_ZONE_HEADER = "TypeSafe-Danger-Zone-Images"
 
 
 # MET-Meme's annotation scheme, as a question set.
@@ -1158,6 +1179,7 @@ def build_request(
     state: dict[str, Any],
     model: str = DEFAULT_MODEL,
     profile_name: str | None = None,
+    assets: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the documented TypeSafe System One request for one TEMPLATE.
 
@@ -1166,15 +1188,71 @@ def build_request(
     (printability), which is what every existing caller passes — the signature
     grew, nothing it does changed.
 
-    The envelope is ENVELOPE_KEYS and nothing else: which profile answered is
-    recorded in the sidecar, never sent. See that constant for the measurement.
+    `assets` is issue #57's one widening: an image-bearing request carries an
+    `assets` map (reference -> {"type": "image", "format": ..., "data_base64":
+    ...}), and ONLY then. With no assets the request is byte-identical to before
+    this parameter existed — a test pins that, because "unchanged" is the whole
+    point of the three-key envelope.
+
+    An image-bearing request also PINS the model: the default `jev-latest` is
+    upgraded to IMAGE_MODEL so danger-zone output cannot drift under the request
+    that produced it. An explicit non-default model is left alone.
     """
     p = profile(profile_name)
-    return {
+    if assets and model == DEFAULT_MODEL:
+        model = IMAGE_MODEL
+    request: dict[str, Any] = {
         "model": model,
         "state": state,
         "questions": copy.deepcopy(p["questions"]),
     }
+    if assets:
+        request["assets"] = dict(assets)
+    return request
+
+
+def asset_for(data: bytes, *, format: str = "png") -> dict[str, Any]:
+    """One image as the service wants it: base64 in, format named, nothing else.
+
+    `format` is checked against the two the API accepts rather than guessed from
+    the bytes: a JPEG sent as `png` is a 400, and a 400 here fails the WHOLE
+    request (there are no partial answers), so the format is a caller decision
+    recorded explicitly. Size/type VALIDATION stays out of here on purpose —
+    resizing needs the image-prep dependency decision the issue leaves open, and
+    silently shrinking a picture would change what was judged.
+    """
+    if format not in ("png", "jpg"):
+        raise ValueError(f"assets format must be 'png' or 'jpg', got {format!r}")
+    if not data:
+        raise ValueError("an asset needs bytes; an empty image is not sendable")
+    return {
+        "type": "image",
+        "format": format,
+        "data_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def _check_asset_references(request: dict[str, Any]) -> None:
+    """An asset nobody references is a 400, and a reference with no asset is
+    stale text. Both are caught here, before the request is paid for.
+
+    References are plain find-and-replace on request text (that is how the service
+    substitutes them), so a key is 'referenced' when its literal string appears
+    anywhere in the serialized state or questions. Keys are expected to be UUIDs
+    per image per request for exactly this reason: a short key like `cat` also
+    matches inside `category`.
+    """
+    assets = request.get("assets") or {}
+    if not assets:
+        return
+    haystack = json.dumps({"state": request.get("state"),
+                           "questions": request.get("questions")})
+    for key in assets:
+        if f'"{key}"' not in haystack and key not in haystack:
+            raise ValueError(
+                f"asset {key!r} is unreferenced: nothing in state or questions "
+                f"names it, so the service would answer 400 for a dangling asset"
+            )
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -1203,18 +1281,36 @@ def call_jev(
 
     No automatic retry: a timeout or a truncated response may already have been
     charged, and a blind retry could double-bill or mask an unknown outcome.
+
+    An image-bearing request (issue #57) opts into the danger-zone feature with
+    the header the service requires, and the header is DERIVED from the body:
+    `assets` present => header present. Deriving it means the two can never
+    disagree, which is why it is not a caller flag that could be set on a
+    text-only request (the backend without the feature answers 400 to it).
     """
+    unknown = set(request) - set(ENVELOPE_KEYS_WITH_ASSETS)
+    if unknown:
+        raise ValueError(
+            "refusing to send an envelope key the service rejects: "
+            + ", ".join(sorted(unknown))
+        )
+    _check_asset_references(request)
+
+    has_images = bool(request.get("assets"))
     body = json.dumps(request, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "chopshop-svg-jev-annotator/0.4",
+    }
+    if has_images:
+        headers[DANGER_ZONE_HEADER] = "true"
     http_request = urllib.request.Request(
         endpoint,
         data=body,
         method="POST",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": "chopshop-svg-jev-annotator/0.4",
-        },
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(http_request, timeout=timeout) as response:

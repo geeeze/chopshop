@@ -270,6 +270,16 @@ object (a `requires` field rides along harmlessly). So what this repo knows abou
 a request, such as which template answered, is written to the sidecar and never
 sent. `jev.ENVELOPE_KEYS` is the constant; a test pins every profile against it.
 
+One deliberate widening (issue #57): an IMAGE-bearing request may also carry
+`assets`, and nothing else (`jev.ENVELOPE_KEYS_WITH_ASSETS`). The hosted service
+accepts it only alongside the `TypeSafe-Danger-Zone-Images: true` header, and
+`call_jev` DERIVES that header from the body — `assets` present means header
+present — so the two can never disagree and the flag can never be left on for a
+text-only request (the backend without the feature answers 400 to it). Such a
+request also pins `model: jev-1.14.0` instead of the `jev-latest` pointer,
+because danger-zone answers and formats may change between releases. A request
+with no assets is byte-identical to the three-key envelope, and a test pins that.
+
 ## When it misbehaves
 
 | symptom | most likely cause |
@@ -277,7 +287,9 @@ sent. `jev.ENVELOPE_KEYS` is the constant; a test pins every profile against it.
 | `401` from the service | the caller's `JEV_API_KEY` does not match the service's `LAYA_API_KEY` |
 | `413` | the projection outgrew a limit (state ≤ 50,000 chars, ≤ 64 questions, ≤ 100 options per `choice`, ≤ 32 levels per `score`) — measure the projection, do not guess |
 | `422` naming an unknown question type | the profile asks a type the local backend has no head for: it answers `choice`/`score`/`noul`, not `phrase` |
-| `400 api_usage_error: Invalid request` from the HOSTED service | the envelope carries a key beside `model`/`state`/`questions`. It is strict about the envelope and relaxed about fields inside a question — record local-only facts in the sidecar, never on the wire |
+| `400 api_usage_error: Invalid request` from the HOSTED service | the envelope carries a key beside `model`/`state`/`questions` (or `assets` without the danger-zone header). It is strict about the envelope and relaxed about fields inside a question — record local-only facts in the sidecar, never on the wire |
+| `400` on an image request | an unreferenced asset (nothing in state/questions names its key) or an image outside 280–1568 px per side / 16 MiB. `call_jev` refuses a dangling asset locally; the size limits are the API's, never resized for you |
+| `501`/no image support on the local backend | image questions only work against the TypeSafe API; the local `typed-decisions` checkpoint has no image head. Key resolution is endpoint-scoped (`resolve_api_key`), so an image request aimed at the local endpoint cannot succeed |
 | `503` from the runner | the add-on is unconfigured on the *runner*: `JEV_ANNOTATOR` path, file exists, key non-empty |
 | every `noul` flagged `low_confidence` | the certainty is being read as entropy rather than mass — see the trap above; `_answer_confidence` is where that lives |
 | first call is slow, or fails as a timeout | checkpoint load. `LAYA_PRELOAD=1` moves it to start-up; a caller that names a checkpoint the service has not loaded needs `JEV_HTTP_TIMEOUT` wider than the 20s default |
