@@ -87,3 +87,40 @@ jobs:
       # as `pytest tests/`.
       - run: env -u PYTHONPATH .venv/bin/python -m pytest -q
         working-directory: svg
+
+  # studio — the Rails app, which had NO CI at all until this job (issue #64).
+  # It is the largest surface in the repo (~1900 tests) and every studio commit
+  # used to merge with a green run that said nothing about it.
+  #
+  # `continue-on-error` is deliberate and temporary: the suite is red on main
+  # for ONE known reason — the publish-guard self-check (#61), which needs a
+  # consent-gated edit under ~/.hermes — and a required job that is red for a
+  # known reason teaches everyone to ignore red. The job still reports pass/fail
+  # on every push. Flip this off (delete the two lines) the moment #61 lands.
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      # Pinned rather than read from studio/.ruby-version: setup-ruby looks for
+      # that file at the REPO root, and this one lives one directory down.
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3.8"
+          bundler-cache: true
+          working-directory: studio
+      - name: Prepare the test database
+        working-directory: studio
+        env:
+          RAILS_ENV: test
+        run: bin/rails db:prepare
+      - name: Run the studio suite
+        working-directory: studio
+        env:
+          RAILS_ENV: test
+          # The suite's own concurrency guard: the SQLite test database takes a
+          # write lock per test, and parallel workers turn that into
+          # `SQLite3::BusyException: database is locked`.
+          PARALLEL_WORKERS: "1"
+        run: bin/rails test
