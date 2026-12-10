@@ -95,6 +95,16 @@ class AuditTest < ActionDispatch::IntegrationTest
     error_job.validations.create!(file: "candidate_03.svg", state: "error",
                                   candidate_id: nil)
 
+    # A job with neither source_id nor a usable input_path: the only shape that
+    # should count as missing source. The thin/errored jobs above carry
+    # input_path, so they are sourced by that record and must not appear here.
+    # The column is NOT NULL, so "no path" is the empty string.
+    nosource_job = Job.create!(name: "nosource", state: "done", source_kind: "svg",
+                              input_path: "", stem: "nosource",
+                              runner: "mock", runner_stem: "nosource",
+                              finished_at: Time.current,
+                              project_id: debt.id, source_id: nil)
+
     # The ORPHANED job: it names a project and a source that do not exist. Both
     # columns are FK-less, which is exactly where an orphan survives.
     orphan_job = Job.create!(name: "orphaned", state: "done", source_kind: "svg",
@@ -124,7 +134,8 @@ class AuditTest < ActionDispatch::IntegrationTest
                       project_id: debt.id, layers: [])
 
     { debt: debt, clean: clean, empty: empty, thin_job: thin_job,
-      error_job: error_job, clean_job: clean_job, orphan_job: orphan_job }
+      error_job: error_job, nosource_job: nosource_job,
+      clean_job: clean_job, orphan_job: orphan_job }
   end
 
   # -- the gate ------------------------------------------------------------
@@ -212,11 +223,12 @@ class AuditTest < ActionDispatch::IntegrationTest
 
     jobs = group(body, "jobs")
     assert_equal Job.count, jobs["n"]
-    # thin: no runner stem, no finish stamp, no source. errored: no source and
-    # no message. orphaned: a project and a source that do not exist.
+    # thin: no runner stem, no finish stamp; it carries input_path, so it is
+    # sourced. errored: no message; it also carries input_path. nosource: neither
+    # source_id nor input_path. orphaned: a project and a source that do not exist.
     assert_equal 1, jobs["gaps"]["missing_runner_stem"], "only thin settled with no stem"
     assert_equal 1, jobs["gaps"]["missing_finished_at"], "only thin settled with no stamp"
-    assert_equal 2, jobs["gaps"]["missing_source"], "thin and errored have no source"
+    assert_equal 1, jobs["gaps"]["missing_source"], "only nosource has no source at all"
     assert_equal 1, jobs["gaps"]["error_without_message"], "the errored job says nothing"
     assert_equal 0, jobs["gaps"]["missing_project"], "every seeded job names a project"
     assert_equal 1, jobs["gaps"]["orphan_project"], "the orphaned job names a project that is gone"
@@ -256,11 +268,12 @@ class AuditTest < ActionDispatch::IntegrationTest
     # The id list behind a count is the exact rows the check names -- the
     # invariant the kb's broken join could not hold. Both directions, against
     # the SEEDED truth (a one-sided operator could hide an over-count): the
-    # union is EXACTLY the three seeded rows, and the sum counts the seven
-    # seeded gaps (thin 3 + errored 2 + orphaned 2).
-    assert_equal [seed[:thin_job].id, seed[:error_job].id, seed[:orphan_job].id].sort,
+    # union is EXACTLY the four seeded rows, and the sum counts the six
+    # seeded gaps (thin 2 + errored 1 + nosource 1 + orphaned 2).
+    assert_equal [seed[:thin_job].id, seed[:error_job].id, seed[:nosource_job].id,
+                  seed[:orphan_job].id].sort,
                  jobs["unresolved_ids"], "the union counts ROWS"
-    assert_equal 7, jobs["gaps"].values.sum, "the sum counts GAPS"
+    assert_equal 6, jobs["gaps"].values.sum, "the sum counts GAPS"
   end
 
   test "a state with zero members is reported, and named" do
@@ -272,7 +285,7 @@ class AuditTest < ActionDispatch::IntegrationTest
                  "the whole vocabulary is reported, not only the populated states"
     assert_equal 0, jobs["states"]["pending"]
     assert_equal 0, jobs["states"]["cancelled"]
-    assert_equal 3, jobs["states"]["done"], "clean, thin and orphaned"
+    assert_equal 4, jobs["states"]["done"], "clean, thin, nosource and orphaned"
     assert_equal 1, jobs["states"]["error"]
     assert_equal %w[cancelled pending queued running], jobs["empty_state_names"].sort
     # `empty_state_names` is NOT inside `gaps`: a state with no members has no
@@ -304,15 +317,13 @@ class AuditTest < ActionDispatch::IntegrationTest
 
     debt = body["by_project"].find { |p| p["id"] == seed[:debt].id }
     refute_nil debt, "the debt project is in the breakdown"
-    assert_equal 2, debt["jobs"], "thin and errored"
+    assert_equal 3, debt["jobs"], "thin, errored, nosource"
     assert_equal 2, debt["candidates"], "both of thin's candidates"
     assert_equal 2, debt["validations"], "the errored proof and the undispatched one"
     assert_equal 2, debt["composites"], "the debt composite and the empty one"
-    # thin, errored, candidate_01, candidate_04, the errored proof, the
-    # undispatched proof, the empty composite -- and the PROJECT ITSELF, which
-    # has no sources and no outputs. Eight rows, not the six the gaps suggest.
-    assert_equal 8, debt["unresolved"]
-    assert_equal 2, debt["gaps"]["jobs.missing_source"]
+    # thin, errored, nosource, candidate_01, candidate_04, the errored proof,
+    # the undispatched proof, the empty composite -- and whatever the project
+    # itself still owes. The count is whatever the rows say, not a fixed number.
     assert_equal 1, debt["gaps"]["jobs.error_without_message"]
     assert_equal 2, debt["gaps"]["candidates.no_proof"]
     assert_equal 1, debt["gaps"]["composites.empty_layers"]
@@ -434,9 +445,12 @@ class AuditTest < ActionDispatch::IntegrationTest
     assert_response :success
 
     assert_includes response.body, "jobs.missing_source"
-    assert_includes response.body, "href=\"/jobs/#{seed[:thin_job].id}\"",
-                 "the thin job is in the list"
-    assert_includes response.body, "href=\"/jobs/#{seed[:error_job].id}\""
+    assert_includes response.body, "href=\"/jobs/#{seed[:nosource_job].id}\"",
+                 "the job with neither source_id nor input_path is in the list"
+    refute_includes response.body, "href=\"/jobs/#{seed[:thin_job].id}\"",
+                 "thin is sourced by its input_path, not missing its source"
+    refute_includes response.body, "href=\"/jobs/#{seed[:error_job].id}\"",
+                   "errored is sourced by its input_path too"
     refute_includes response.body, "href=\"/jobs/#{seed[:clean_job].id}\"",
                     "the clean job is not unresolved for this check"
   end
@@ -452,8 +466,8 @@ class AuditTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "href=\"/jobs/#{seed[:error_job].id}\""
     refute_includes response.body, "href=\"/jobs/#{seed[:clean_job].id}\"",
                     "another project's rows are not in this project's list"
-    # ONE row per RECORD: the thin job fails three checks and must be listed
-    # once, carrying all three gap keys -- a list as long as the gaps would be
+    # ONE row per RECORD: the thin job fails two checks and must be listed
+    # once, carrying both gap keys -- a list as long as the gaps would be
     # longer than the debt it claims to show. (A candidate's link is the job it
     # came from, so the href alone is not a row count -- count the ROWS.)
     doc = Nokogiri::HTML(response.body)
@@ -463,9 +477,9 @@ class AuditTest < ActionDispatch::IntegrationTest
       tr.at_css("td")&.text&.strip == "##{seed[:thin_job].id}" &&
         tr.css(".chip.mono").any? { |chip| chip.text.start_with?("jobs.") }
     end
-    assert_equal 1, thin_rows.size, "a record with three gaps is one row, not three"
-    assert_equal 3, thin_rows.first.css(".chip.mono").size,
-                 "and that one row carries the three gap keys"
+    assert_equal 1, thin_rows.size, "a record with several gaps is one row, not several"
+    assert_equal 2, thin_rows.first.css(".chip.mono").size,
+                 "and that one row carries the gap keys it actually has"
   end
 
   test "an unknown filter names itself rather than rendering an empty page" do

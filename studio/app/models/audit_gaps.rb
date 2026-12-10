@@ -102,7 +102,10 @@ class AuditGaps
       rows: ->(b) { b.where(project_id: nil) } },
     { group: :jobs, key: "missing_source",
       name: "jobs with no source",
-      rows: ->(b) { b.where(source_id: nil) } },
+      # A job can carry its source in input_path without a Source row (a direct
+      # upload). Both must be absent before this is a gap: checking source_id
+      # alone reports a fully sourced job as missing its source.
+      rows: ->(b) { b.where(source_id: nil).where(input_path: [nil, ""]) } },
     { group: :jobs, key: "error_without_message",
       name: "errored jobs with no message",
       rows: ->(b) { b.where(state: "error").where(error: [nil, ""]) } },
