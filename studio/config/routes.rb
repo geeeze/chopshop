@@ -57,6 +57,11 @@ Rails.application.routes.draw do
   # plus id lists, never a join of whole tables.
   get    "audit",    to: "audit#show",       as: :audit
 
+  # The banner's dismiss control: a session cookie, not a stored record. The
+  # banner is chrome, and a warning the operator has read should not follow
+  # them to every page for the rest of the browser session.
+  post   "health-banner/dismiss", to: "health_banner#dismiss", as: :dismiss_health_banner
+
   # GRAPH -- the studio's own records as ONE shape (#96, facelift 4/4): every
   # project, job, candidate and proof the signed-in owner can see, joined by the
   # containment and pick lines between them, drawn as a force-directed SVG. One

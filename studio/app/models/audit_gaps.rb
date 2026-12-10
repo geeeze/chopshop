@@ -213,6 +213,16 @@ class AuditGaps
       rows: ->(b) { b.where("layers IS NULL OR layers = '[]'") } }
   ].freeze
 
+  # Checks that describe work not yet done, not data that should exist. A new
+  # project with no output is coverage, not debt; the banner must not read it
+  # as damage. Kept as data so the view and the projection test can't drift.
+  COVERAGE_GAPS = [
+    ["candidates", "no_proof"],
+    ["projects", "no_runs"],
+    ["projects", "no_sources"],
+    ["projects", "no_outputs"]
+  ].freeze
+
   class << self
     # The whole document, as the controller renders it. `total` counts every row
     # the audit looked at; `needs_attention` counts every row it found
@@ -229,18 +239,42 @@ class AuditGaps
       }
     end
 
-    # THE ONE-LINE BANNER (#3) -- the kb's `.banner.warn` under the header,
-    # backported. A PROJECTION of `report`, not a second implementation: the same
-    # groups, the same checks, the same counts, with the checks that have no rows
-    # dropped, as `[name, count]` in the report's own group order. The banner and
-    # the /audit page are therefore two views of ONE walk and cannot disagree
-    # about what is wrong -- there is no second copy of the checks here.
+    # THE BANNER'S TWO LISTS (#71) -- a projection of `report`, not a second
+    # implementation. Debt is data that should exist and doesn't; coverage is
+    # work that hasn't happened yet (no proof, no runs, no sources, no outputs).
+    # The view renders them as separate lines, so a new project does not read as
+    # damage. Each item carries group/key so the view can link it to the
+    # filtered audit list. `banner` stays as the debt-only flat list for
+    # callers that want the old shape.
+    def banner_data
+      report = self.report
+      {
+        debt: items_for(report, debt: true),
+        coverage: items_for(report, debt: false)
+      }
+    end
+
     def banner
+      banner_data[:debt].map { |item| [item[:name], item[:n]] }
+    end
+
+    def coverage_banner
+      banner_data[:coverage].map { |item| [item[:name], item[:n]] }
+    end
+
+    def coverage_check?(group, key)
+      COVERAGE_GAPS.include?([group.to_s, key.to_s])
+    end
+
+    def items_for(report, debt:)
       report[:groups].flat_map do |group|
         checks = GAPS.select { |c| c[:group].to_s == group[:key] }
         checks.filter_map do |check|
           n = group[:gaps][check[:key]]
-          [check[:name], n] if n&.positive?
+          next unless n&.positive?
+          is_coverage = coverage_check?(check[:group], check[:key])
+          next unless debt ? !is_coverage : is_coverage
+          { group: check[:group], key: check[:key], name: check[:name], n: n }
         end
       end
     end
