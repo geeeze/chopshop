@@ -220,4 +220,10 @@ Rails.application.routes.draw do
    # that asked for them. Tags are two-tier (`kind` column), the sequence
    # counter is on the row (not MAX+1), and `is_test` is real.
    resources :projects, only: %i[index show new create]
+
+  # Dismissing the first-job checklist is a per-user record, not a
+  # per-project one (#49): the POST stamps the signed-in user's column
+  # and returns to the workspace it was dismissed from.
+  post "projects/first-job-checklist/dismiss", to: "projects#dismiss_first_job_checklist",
+       as: :dismiss_first_job_checklist
 end

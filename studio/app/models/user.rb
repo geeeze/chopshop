@@ -20,4 +20,15 @@ class User < ActiveRecord::Base
     return nil if raw.blank?
     all.detect { |user| user.authenticate(raw) }
   end
+
+  # The first-job checklist (#49) is per-user: dismissed once, it never
+  # reappears for that operator, on any project. The timestamp (not a
+  # boolean) says when, so the column reads as a record, not a flag.
+  def first_job_checklist_dismissed?
+    first_job_checklist_dismissed_at.present?
+  end
+
+  def dismiss_first_job_checklist!
+    update!(first_job_checklist_dismissed_at: Time.current) unless first_job_checklist_dismissed?
+  end
 end

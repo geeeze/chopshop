@@ -682,6 +682,17 @@ module HelpTips
       line: "One action: this job is a single step.",
       detail: "A flux, bp, plot, blender or compose job is one action rather than a pipeline, so its strip is one step: the operation the job already records, and the job's own state. The five-stage strip belongs to a pipeline job, because only a pipeline runs prep, sweep and compare.",
       change_at: nil
+    },
+
+    # --------------------------------------------------- project workspace
+    # The first-job checklist's one-line account (#49). The checklist steps
+    # themselves live in projects/_first_job_checklist, where they link to
+    # the pages that do each step; this `?` is the why, in the registry
+    # like every other long hint.
+    "project.first_job" => {
+      line: "Five steps from an empty workspace to a pick.",
+      detail: "An empty project has nothing to pick from yet: pick a template on Run Job, give it a picture, run it, then read the proof on the finished job and pick a candidate there. The pipeline never picks for you — proving a candidate is the pick. This checklist shows only while the project has no jobs, and dismissing it is per-user: once dismissed it never reappears.",
+      change_at: nil
     }
 
   }.freeze

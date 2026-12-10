@@ -62,6 +62,13 @@ class ProjectsController < ApplicationController
     @composites = @project.composites.recent
     @outputs    = @project.outputs
     @sources    = @project.sources
+    # The first-job checklist (#49): shown only on a project with NO jobs
+    # at all (@jobs_total is the unfiltered count, so a state filter
+    # cannot resurrect it) and only until this operator dismisses it.
+    # Decided HERE, not in the view: it is a property of the signed-in
+    # user, and a view rendered without a controller (the record-template
+    # harness) has no user to ask.
+    @first_job_checklist = @jobs_total.zero? && !current_user.first_job_checklist_dismissed?
   end
 
   def new
@@ -75,6 +82,16 @@ class ProjectsController < ApplicationController
     else
       render :new, status: :unprocessable_entity
     end
+  end
+
+  # Stamp the per-user dismissal (#49) and go back to the workspace the
+  # checklist was dismissed from. Idempotent: a second dismiss changes
+  # nothing and still redirects.
+  def dismiss_first_job_checklist
+    current_user&.dismiss_first_job_checklist!
+    project = Project.for_owner(Current.user_handle).find_by(id: params[:project_id])
+    redirect_to project ? project_path(project) : projects_path,
+                notice: "First-job checklist dismissed."
   end
 
   private

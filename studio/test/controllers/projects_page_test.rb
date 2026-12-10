@@ -241,4 +241,54 @@ class ProjectsPageTest < ActionDispatch::IntegrationTest
       "another operator's project is not reachable through the search either"
     assert_includes doc.at_css("#projects-list .empty-state").text, "owner-scoped"
   end
+
+  # --- the first-job checklist (#49) ---------------------------------------
+  # Shown only on a project with no jobs, dismissed per-user forever.
+
+  test "an empty project shows the first-job checklist with its five steps linking onward" do
+    p = Project.create!(name: "first-job-empty", is_test: true)
+    doc = fetch(project_path(p))
+    card = doc.at_css("#first-job-checklist")
+    refute_nil card, "an empty project workspace carries the checklist"
+    steps = card.css(".first-job-steps li").map(&:text)
+    assert_equal 5, steps.size, "pick a template, give a picture, run, read the proof, pick a candidate"
+    assert_includes steps[0], "Pick a template"
+    assert_includes steps[1], "a picture"
+    assert_includes steps[2], "Run it"
+    assert_includes steps[3], "proof"
+    assert_includes steps[4], "candidate"
+    assert card.at_css("a[href*='#{new_job_path(project_id: p.id)}']"),
+           "a step links to Run Job for this project"
+    refute_nil card.at_css("form[action*='first-job-checklist/dismiss']"),
+               "the dismiss control posts to the dismissal route"
+  end
+
+  test "a project with a job does not show the checklist" do
+    p = Project.create!(name: "first-job-filled", is_test: true)
+    Job.create!(name: "probe-job", state: "done", source_kind: "raster",
+                runner: "mock", input_path: "source.png", project_id: p.id)
+    doc = fetch(project_path(p))
+    assert_nil doc.at_css("#first-job-checklist"),
+               "the checklist is for an empty workspace only"
+  end
+
+  test "dismissing stamps only the signed-in user, and the checklist never reappears for them" do
+    other = User.create!(handle: "other", password: "other-password")
+    p = Project.create!(name: "first-job-dismiss", is_test: true)
+
+    login
+    post dismiss_first_job_checklist_path, params: { project_id: p.id },
+         headers: { "User-Agent" => MODERN_UA }
+    assert_redirected_to project_path(p)
+
+    me = User.find_by!(handle: "test")
+    assert me.first_job_checklist_dismissed?,
+           "the dismissal is recorded on the user who dismissed"
+    refute other.reload.first_job_checklist_dismissed?,
+           "dismissal is per-user: another operator's flag is untouched"
+
+    doc = fetch(project_path(p))
+    assert_nil doc.at_css("#first-job-checklist"),
+               "a dismissed checklist does not reappear on the next visit"
+  end
 end

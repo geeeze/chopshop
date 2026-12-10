@@ -1,0 +1,21 @@
+<%# THE FIRST-JOB CHECKLIST (#49) — shown on an empty project workspace
+    only, and only until this operator dismisses it (per-user flag on
+    users.first_job_checklist_dismissed_at). Each step links to the page
+    that does it; the account of WHY is the HelpTips registry's
+    `project.first_job` `?`, like every other long hint. Revert = delete
+    this partial and its render in show. %>
+<div class="card first-job-checklist" id="first-job-checklist">
+  <div class="first-job-checklist-head">
+    <h2>Your first job</h2>
+    <%= help_tip("project.first_job") %>
+    <%= button_to "Dismiss", dismiss_first_job_checklist_path(project_id: @project.id),
+                  method: :post, class: "btn btn-secondary btn-sm first-job-dismiss" %>
+  </div>
+  <ol class="first-job-steps">
+    <li><%= link_to "Pick a template", new_job_path(project_id: @project.id, anchor: "job_template") %> — a job type and a contract, in one choice.</li>
+    <li>Give it <strong>a picture</strong> — <%= link_to "the artwork tile on Run Job", new_job_path(project_id: @project.id, anchor: "uploadTile") %> uploads it.</li>
+    <li><%= link_to "Run it", new_job_path(project_id: @project.id, anchor: "runJobBtn") %> — the run lands back in this project.</li>
+    <li>Read the <strong>proof</strong> on the finished job — the renders and the gates, on the job page.</li>
+    <li>Pick a <strong>candidate</strong> and prove it — the pipeline ranks, you choose.</li>
+  </ol>
+</div>

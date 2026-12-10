@@ -6369,3 +6369,16 @@ h3.record-section {
   .page-census { text-align: left; }
   .jobs-filter .jobs-filter-form { flex-wrap: wrap; }
 }
+
+/* ============================================================================
+   THE FIRST-JOB CHECKLIST (#49). One card on an empty project workspace:
+   the heading row carries the registry `?` and the dismiss button, the
+   steps are a numbered list whose links do the step. Appended last, per
+   the landing convention, so the block is one deletable unit. */
+
+.first-job-checklist { margin: 0 0 var(--space-md); }
+.first-job-checklist-head { display: flex; align-items: center; gap: var(--space-sm); }
+.first-job-checklist-head h2 { margin: 0; }
+.first-job-checklist-head .first-job-dismiss { margin-left: auto; }
+.first-job-steps { margin: var(--space-sm) 0 0; padding-left: 1.6rem; }
+.first-job-steps li { margin-bottom: 0.35rem; }

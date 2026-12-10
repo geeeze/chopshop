@@ -89,6 +89,14 @@
   <% end %>
 </div>
 
+<%# THE FIRST-JOB CHECKLIST (#49) — an empty workspace's way in. Shown
+    only while the project has NO jobs at all (@jobs_total is the
+    unfiltered count, so a state filter cannot resurrect it) and only
+    until this operator dismisses it, which is per-user. %>
+<% if @first_job_checklist %>
+  <%= render "projects/first_job_checklist" %>
+<% end %>
+
 <%# #jobs-list-view: the table, wrapped so the toggle has one element to hide. %>
 <div id="jobs-list">
 <% if @jobs.any? %>
