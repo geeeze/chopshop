@@ -1,12 +1,16 @@
 # MODELS-PLAN — implementation spec: new checkpoints and better output
 
-Status: **W1 and W2 LANDED; W3 (docs and parity) still open.** Written 2026-09-29
+Status: **W1, W2 and W3 LANDED.** Written 2026-09-29
 after a research pass (`docs/MODELS.md` carries the findings the user-facing docs
 need). W1 (registry candidates: register Z-Image-Turbo, refuse the four that did
 not fit or may not ship) landed in `b98c2da`; W2 (the output-side passes) landed
-in `4bfa241`. Both are recorded as LANDED in `CONTEXT.md`, and the measured
-numbers live in `docs/API.md`. W3 is `chopshop-studio`'s parity work and has not
-landed — its registry mirror still lacks `z-image-turbo` (see `CONTEXT.md`).
+in `4bfa241`. W1 and W2 are recorded as LANDED in `CONTEXT.md`, and the measured
+numbers live in `docs/API.md`. W3's studio parity work landed in `382a74c` (#63,
+closed 2026-12-10): the studio's `FluxConf` mirror carries `z-image-turbo` and
+`steps_allowed`, the LM Studio token knob is present on both sides, and the
+parity tests no longer skip the monorepo's `flux/` sibling. `docs/MODELS.md`
+landed separately and is linked from `flux/README.md`; the studio `/flux` page
+still renders the registry popup rather than linking to it.
 
 Two goals, one shape:
 
@@ -166,6 +170,13 @@ already exists in `chopshop-bp`), not a scoring engine.
 - The service still does not choose a final image, and no new endpoint ranks frames.
 
 ## 4. W3 — docs and parity
+
+**Status: the parity half LANDED in `382a74c` (#63, 2026-12-10); the docs half
+landed separately — `docs/MODELS.md` exists and is linked from `flux/README.md`,
+but not from the studio `/flux` page.** The bullets below are the original brief,
+kept for the record; the studio mirror now carries `z-image-turbo` and
+`steps_allowed`, the token knob is present on both sides, and the parity tests
+read the monorepo's `flux/` sibling.
 
 - `docs/MODELS.md` is the new quality/fit/tips reference; link it from `README.md`
   (one line) and from the studio's `/flux` page.

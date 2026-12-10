@@ -17,6 +17,7 @@ to find out what it is.
 | document | what it covers |
 |---|---|
 | [`runner-contract.md`](runner-contract.md) | The studio ↔ runner HTTP contract in full (v1): every route, payload, status code and the requirements on a runner box. Authoritative for anything the studio sends to a runner. |
+| [`container-stack.md`](container-stack.md) | The Compose services, published ports, image names and per-host configuration; what the stack is meant to run and how to verify it. |
 | [`jobs-json.md`](jobs-json.md) | The three JSON branches of `GET /jobs/:id.json` — `?log=1`, `?candidate=<file>`, and the default status poll — with their exact response shapes, the 404 case, and the `done`/`log_html` semantics. |
 | [`step-lists.md`](step-lists.md) | A job that asks for several runner actions in order: the `steps` shape, who drives the chain (the studio, never a runner), the per-step file rules, and what a mid-chain failure reports. |
 | [`ui-conventions.md`](ui-conventions.md) | How the studio looks and reads: layout, controls, colour, typography — the standard a UI change is held to. |

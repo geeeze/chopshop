@@ -115,14 +115,12 @@ flux generates on AMD ROCm. For the container:
 
 ## State of this stack
 
-flux and the studio are **running** as containers on the dev box; laya (:8797)
-is installed and offline. flux (:8795) is published on loopback + the tailnet
-address; laya is a hand-written systemd unit
-(`~/.config/systemd/user/chopshop-laya.service`) with no `[Install]` section, so
-it stays offline until started by hand — a quadlet unit would have pulled it in
-at boot. The studio (:3001) runs from
-`Dockerfile.dev` built as `chopshop-app`, started by the `podman run` in
-`chopshop-studio/README.md` with `--env-file .env`.
+This is the **intended** deployment: the studio, flux, bp, the svg runner and
+the local laya service as Compose services with the ports above. Whether they
+are currently running is host state, not repository state — check
+`docker compose ps` and the health endpoints before relying on prose here.
+Host-specific paths and tokens belong in the untracked override or env file,
+never in this tree.
 
 A container cannot reach another container's loopback publish through
 `host.containers.internal` (link-local alias) — measured: refused on a
@@ -130,5 +128,6 @@ A container cannot reach another container's loopback publish through
 `CHOPSHOP_RUNNER_*_URL` at the published tailnet/LAN address, or at the compose
 service name when both are on the compose network.
 
-The pipeline runner (:8787) and bp (:8796) are not started on this box today, so
-the studio's dropdown shows them DOWN. That is a true reading, not a bug.
+A service that is not started shows DOWN in the studio's dropdown; that is a
+true reading, not a bug. Whether a given runner is down is host state — check
+the service rather than trusting a dated note here.
