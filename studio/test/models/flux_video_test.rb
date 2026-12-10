@@ -284,6 +284,62 @@ class FluxVideoTest < ActiveSupport::TestCase
     cleanup_test_uploads("video_*")
   end
 
+  test "run_video carries a picker pick as first/last/reference and their prompts" do
+    dir = Rails.root.join("storage", "scrapbook")
+    dir.mkpath
+    mk = lambda do |name, prompt|
+      path = dir.join("test_pick_#{SecureRandom.hex(4)}.png")
+      File.binwrite(path, "\x89PNG\r\n\x1a\nx")
+      job = Job.create!(name: "src-#{name}", runner: "mock", source_kind: "raster",
+                        input_path: "x.png", spec: { "flux" => { "prompt" => prompt } })
+      ScrapbookItem.create!(name: name, kind: "upload", file: File.basename(path),
+                            owner: "test", job_id: job.id)
+    end
+    a = mk.call("a", "one")
+    b = mk.call("b", "two")
+    c = mk.call("c", "three")
+
+    job = Job.create!(name: "clip-pick", runner: "mock", source_kind: "raster",
+                      input_path: "a.png",
+                      spec: { "flux" => { "mode" => "video", "prompt" => "ignored",
+                                          "video_model" => "synthetic-draft",
+                                          "duration_s" => 4.0,
+                                          "source_item_ids" => [a.id, b.id, c.id] } })
+    job.update!(state: "running")
+
+    captured = {}
+    fake = { name: "clip-3.mp4", bytes: "MP4BYTES".b, content_type: "video/mp4",
+             meta: {}, entry: { "model" => "synthetic-draft", "duration_s" => 4.0, "fps" => 24 } }
+    original_generate = FluxClient.method(:generate_video)
+    FluxClient.define_singleton_method(:generate_video) { |*_a, **kw| captured[:kw] = kw; fake }
+    plan_struct = Struct.new(:prompt, :shots, :rationale)
+    original_plan = VideoPlanClient.method(:synthesize)
+    VideoPlanClient.define_singleton_method(:synthesize) { |_sources| plan_struct.new("merged prompt", ["s1"], "why") }
+    begin
+      RunJob.new.send(:run_video, job)
+    ensure
+      FluxClient.singleton_class.send(:remove_method, :generate_video)
+      FluxClient.define_singleton_method(:generate_video, original_generate)
+      VideoPlanClient.singleton_class.send(:remove_method, :synthesize)
+      VideoPlanClient.define_singleton_method(:synthesize, original_plan)
+    end
+
+    kw = captured[:kw]
+    assert_equal kw[:image], VideoPicker.data_url(a)
+    assert_equal kw[:last_image], VideoPicker.data_url(c)
+    assert_equal [VideoPicker.data_url(b)], kw[:reference_images]
+    assert_equal "merged prompt", kw[:prompt], "the picked items' prompts reach the merge layer"
+
+    rendered = job.reload.spec["flux"]["rendered"]
+    assert_equal "a", rendered["first_frame"]
+    assert_equal "c", rendered["last_frame"]
+    assert_equal ["b"], rendered["reference_set"]
+    assert_equal ["s1"], rendered["shot_list"]
+  ensure
+    Dir.glob(dir.join("test_pick_*")).each { |f| File.delete(f) } if defined?(dir) && dir
+    cleanup_test_uploads("video_*")
+  end
+
   test "run_video plans the picked prompts and records the shot list" do
     job = Job.create!(name: "clip", runner: "flux", source_kind: "raster",
                       input_path: "a.png",

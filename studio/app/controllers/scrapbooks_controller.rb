@@ -208,6 +208,16 @@ class ScrapbooksController < ApplicationController
     }
   end
 
+  # Resolve a scrapbook multi-select into a video run's conditioning inputs
+  # (#53): first frame, last frame, reference set, and the picked items' prompts
+  # for the merge layer. The pick order is semantic (ends of the clip); a
+  # short pick is a 422, not a silent one-frame run.
+  def video_pick
+    render json: VideoPicker.resolve(params[:ids])
+  rescue VideoPicker::Error => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
   # Import a raw image (an edited scrape exported by the sidebar's canvas editor)
   # as a new scrapbook item. The bytes are validated by magic number, not the
   # client-supplied name, and always stored as a PNG/JPEG — an edited scrape is

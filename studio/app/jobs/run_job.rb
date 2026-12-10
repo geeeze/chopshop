@@ -853,6 +853,16 @@ class RunJob < ApplicationJob
   def run_video(job)
     cfg = job.flux_config
     frames = flux_reference_data_urls(job)
+    picked_ids = cfg["source_item_ids"].presence
+    picked_names = []
+    if picked_ids
+      # A picker pick (#53): resolve the ids to first/last/reference frames and
+      # the items' prompts, in pick order, before anything is sent.
+      resolved = VideoPicker.resolve(picked_ids)
+      frames = [resolved[:image], resolved[:last_image], *resolved[:references]].compact
+      picked_names = resolved[:names]
+      cfg = cfg.merge("source_prompts" => resolved[:source_prompts])
+    end
     plan = RunJob.video_plan(cfg)
     conditioning = plan[:conditioning]
     image = frames[0]
@@ -917,9 +927,9 @@ class RunJob < ApplicationJob
       "aspect" => entry["aspect"] || cfg["aspect"],
       "resolution" => entry["resolution"] || cfg["resolution"],
       "conditioning" => conditioning,
-      "first_frame" => frames.any? ? job.flux_reference_names.first : nil,
-      "last_frame" => frames.length > 1 ? job.flux_reference_names.last : nil,
-      "reference_set" => frames.length > 2 ? job.flux_reference_names[1..-2] : [],
+      "first_frame" => picked_names.any? ? picked_names.first : (frames.any? ? job.flux_reference_names.first : nil),
+      "last_frame" => picked_names.length > 1 ? picked_names.last : (frames.length > 1 ? job.flux_reference_names.last : nil),
+      "reference_set" => picked_names.length > 2 ? picked_names[1..-2] : (frames.length > 2 ? job.flux_reference_names[1..-2] : []),
       "shot_list" => plan_result&.shots,
       "plan_rationale" => plan_result&.rationale,
       "cost_usd" => cost&.fetch(:cost_usd, nil),

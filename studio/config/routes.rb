@@ -153,6 +153,10 @@ Rails.application.routes.draw do
   # Copy a scrapbook item into uploads so it can be a FLUX reference image (the
   # edit input) — returns JSON, unlike #use which redirects to a new job.
   post   "scrapbook/:id/reference", to: "scrapbooks#reference", as: :scrapbook_item_reference
+  # Resolve a scrapbook multi-select into a video run's conditioning inputs
+  # (#53): first frame, last frame, reference set, and the picked items' prompts
+  # for the merge layer. Read-only; the form uses it to set its tiles.
+  post   "scrapbook/video_pick",  to: "scrapbooks#video_pick",  as: :video_pick
 
   # The event log: the recorded human actions (stars, picks, deletes) a later
   # learned-ranker phase trains on. Read-only; the controller enforces the
