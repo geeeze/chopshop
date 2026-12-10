@@ -427,10 +427,10 @@ What to know about it:
 
 ## Chaining the compose into one call: `POST /composite/:id/chain`
 
-An agent that wants compose + collect can do it in a single request. This is the
-endpoint that issue #58 ships, and it exists so a compose does not leave the
-studio in half-composed land: the artefact and the job both exist before the
-call returns.
+An agent that wants compose + collect can do it in a single request. This
+shortcut exists so a compose does not leave the studio in half-composed land: the
+artefact and the job both exist before the call returns. (It is the composite
+chain, not the Jev slop-cannon work tracked in issue #58.)
 
 **Request.** `POST /composite/:id/chain` — login- and owner-scoped like the rest
 of the composite surface. The same `palette` query param that the recipe and

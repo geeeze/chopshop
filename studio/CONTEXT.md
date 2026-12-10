@@ -71,10 +71,13 @@ WHY, three reasons:
   would be dead weight: a corpus the app cannot use and should not host.
 
 The labels are usable as a structured descriptor axis — e.g. a mashup
-descriptor like "offensive, humorous" — but that is **PENDING the mashup
-feature (#46/#47/#50), which is not built**. `MemeVocabulary` already provides
-`labels`, `valid?`, `word`, `check` and `to_contract`, so the seam exists; the
-combinator does not. Recorded here as a future capability, not a live one.
+descriptor like "offensive, humorous". The mashup capability is **LIVE**:
+`POST /mashup`, `GET /mashup/:token`, remash/revert/use and the Run Job prompt
+popup are implemented in `app/controllers/mashups_controller.rb`,
+`app/lib/mashup_client.rb`, `app/models/mashup_chain.rb` and
+`app/views/jobs/new.html.erb`. `MemeVocabulary` provides `labels`, `valid?`,
+`word`, `check` and `to_contract`, so the descriptor seam is wired to that
+combinator rather than being a future capability.
 
 Seams: `app/lib/meme_vocabulary.rb`, `GET /datasets/meme-labels`
 (`DatasetsController#meme_labels`), `bin/generate-meme-vocabulary-fixture

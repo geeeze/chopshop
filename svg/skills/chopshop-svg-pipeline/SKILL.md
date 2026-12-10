@@ -453,14 +453,15 @@ When a "passing" candidate has `mae_art` > 50, suspect it passed by deleting the
 artwork rather than by tracing it well. Check `declared_colors` and
 `colormode` before believing a pass.
 
-**Repo visibility is not uniform: chopshop-svg is PUBLIC**
+**Repo visibility: the consolidated monorepo `geeeze/chopshop` is PUBLIC**
 
-Checked via the GitHub API, not assumed: `chopshop-svg` is the only
-**public** repo in the fleet. Every sibling repo (the studio, the
-annotator, the generation stack, the console) is **private**.
+Checked via the GitHub API, not assumed: `geeeze/chopshop` is public and the
+old component repositories (including `geeeze/chopshop-svg`) are private.
+This pipeline lives in `svg/` inside the public monorepo, so everything in this
+tree — including `skills/` — is world-readable.
 
-So anything committed to `chopshop-svg` is world-readable, including its
-`skills/` directory. Consequences, all learned the hard way:
+So anything committed to this tree is world-readable, including its `skills/`
+directory. Consequences, all learned the hard way:
 
 - No deployment hostnames, labels derived from them, private network
   addresses, or machine nicknames in tracked files — including as
