@@ -198,6 +198,22 @@ class FluxVideoTest < ActiveSupport::TestCase
     assert_includes error.message, "does not offer"
   end
 
+  test "validate_flux_spec! refuses a video job over the per-job cost cap" do
+    previous = ENV[VideoCost::CAP_ENV]
+    ENV[VideoCost::CAP_ENV] = "0.50"
+    over = { "flux" => { "mode" => "video", "prompt" => "x",
+                        "video_model" => "ltx-2-3-fast-720p", "duration_s" => 20.0 } }
+    error = assert_raises(FluxClient::FluxError) { RunJob.validate_flux_spec!(over) }
+    assert_includes error.message, "cost cap"
+    assert_includes error.message, "0.6000"
+
+    within = { "flux" => { "mode" => "video", "prompt" => "x",
+                          "video_model" => "ltx-2-3-fast-720p", "duration_s" => 5.0 } }
+    RunJob.validate_flux_spec!(within) # no raise
+  ensure
+    ENV[VideoCost::CAP_ENV] = previous
+  end
+
   test "validate_flux_spec! still judges a plain image spec by the image rules" do
     # A raster request is NOT diverted to the video rules: an illegal width is
     # still refused by FluxConf.validate, which is the behaviour that predates

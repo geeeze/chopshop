@@ -863,6 +863,7 @@ class RunJob < ApplicationJob
       sources = sources.map { |s| s.to_s.strip }.reject(&:empty?) if sources.is_a?(Array)
       plan_result = nil
       prompt = job.flux_prompt
+      cost = VideoCost.estimate(cfg)
       if sources && sources.length >= 2
         # The per-request planning layer (#68): the picked items' prompts become one
         # merged prompt + an ordered shot list. When it is absent (no source_prompts
@@ -909,6 +910,8 @@ class RunJob < ApplicationJob
       "reference_set" => frames.length > 2 ? job.flux_reference_names[1..-2] : [],
       "shot_list" => plan_result&.shots,
       "plan_rationale" => plan_result&.rationale,
+      "cost_usd" => cost&.fetch(:cost_usd, nil),
+      "cost_source" => cost&.fetch(:source, nil),
       "seconds" => entry["seconds"]
     }.compact
 
@@ -1275,6 +1278,9 @@ class RunJob < ApplicationJob
         conditioning: plan[:conditioning]
       )
       raise FluxClient::FluxError, problems.join("; ") if problems.any?
+
+      cost_refusal = VideoCost.refusal(block)
+      raise FluxClient::FluxError, cost_refusal if cost_refusal
 
       return true
     end
