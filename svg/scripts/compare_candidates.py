@@ -60,6 +60,7 @@ Exit codes: 0 = report written (including the zero-candidate case),
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -67,6 +68,16 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# THE ADVISORY IMAGE READ (issue #59). Same switch the slop cannon uses, so one
+# variable turns the image path on for both harnesses. Unset means this stage
+# behaves EXACTLY as before: no call, no sidecar, no extra report section.
+FIDELITY_ENDPOINT_ENV = "IMAGE_ENDPOINT"
+FIDELITY_MODEL = "jev-1.14.0"
+FIDELITY_PROFILE = "trace-fidelity"
+# The annotator is a SIBLING repo here (chopshop/jev beside chopshop/svg);
+# JEV_ANNOTATOR overrides it for a deployment that installs them apart.
+JEV_ANNOTATOR_ENV = "JEV_ANNOTATOR"
 SCRIPTS = os.path.join(ROOT, "scripts")
 for p in (ROOT, SCRIPTS):
     if p not in sys.path:
@@ -393,9 +404,76 @@ def _fidelity(svg_path, source_png, workdir, timeout=300):
                 "p95": round(p95, 3),
                 "within10": round(within10, 4),
                 "mae_art": (None if mae_art is None else round(mae_art, 3)),
+                # The rendered candidate, so the advisory image read (#59) can
+                # send it beside the source instead of re-rendering it.
+                "rendered": out_png,
                 "source": source_png}
     except Exception as exc:  # noqa: BLE001 - a failed render is data, not fatal
         return {"measured": False, "note": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def _annotate_fidelity(record, out_dir, endpoint, model, timeout=180):
+    """Ask the annotator whether this candidate still looks like its source (#59).
+
+    ADVISORY: it changes no gate, no verdict and no rank. The sidecar sits beside
+    the comparison report under the print stage's own ``<stem>.jev.json`` name.
+
+    Every failure is RECORDED and never fatal — an oversized raster the annotator
+    refuses (it resizes nothing), a dead endpoint, a missing annotator. The trace
+    stage must not gain a hard dependency on a hosted service, and the
+    deterministic gates stay the source of truth.
+    """
+    fid = record.get("fidelity") or {}
+    rendered, source = fid.get("rendered"), fid.get("source")
+    if not (fid.get("measured") and rendered and source
+            and os.path.exists(rendered) and os.path.exists(source)):
+        return {"status": "skipped", "reason": "no rendered/source pair to compare"}
+
+    annotator = os.environ.get(JEV_ANNOTATOR_ENV) or os.path.normpath(
+        os.path.join(ROOT, os.pardir, "jev", "scripts", "jev_annotate.py"))
+    if not os.path.exists(annotator):
+        return {"status": "skipped", "reason": "no annotator at %s" % annotator}
+
+    stem = os.path.basename(str(record.get("file") or rendered))
+    artifact_path = os.path.join(out_dir, "%s.fidelity-artifact.json" % stem)
+    sidecar = os.path.join(out_dir, "%s.jev.json" % stem)
+    fc.write_json(artifact_path, {
+        "candidate": rendered,
+        "source": source,
+        "measurements": {key: fid.get(key)
+                         for key in ("mae", "mae_art", "p95", "within10")},
+    })
+
+    command = [sys.executable, annotator, artifact_path,
+               "--profile", FIDELITY_PROFILE,
+               "--asset", "candidate=" + rendered,
+               "--asset", "source=" + source,
+               "--endpoint", endpoint, "--model", model,
+               "--output", sidecar]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "reason": "annotator timed out after %ss" % timeout}
+    if proc.returncode != 0:
+        # The annotator names what it refused (an oversized or unreadable
+        # picture), and that sentence is the useful part.
+        return {"status": "skipped",
+                "reason": (proc.stderr or proc.stdout or "").strip()[-300:]}
+    try:
+        with open(sidecar, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "reason": "unreadable sidecar: %s" % exc}
+
+    answers = payload.get("answers") or {}
+    return {
+        "status": "ok",
+        "sidecar": os.path.basename(sidecar),
+        "model": payload.get("model") or model,
+        "endpoint": endpoint,
+        "subject_preserved": (answers.get("subject_preserved") or {}).get("noul"),
+        "silhouette": (answers.get("silhouette_collapse") or {}).get("choice"),
+    }
 
 
 # How far a candidate may drift from its source on the ARTWORK before it is
@@ -777,6 +855,17 @@ def _compare(traced_dir, spec_path, out_dir=None, source_flag=None, workers=None
         common_rules = rules if common_rules is None else (common_rules & rules)
     common_rules = sorted(common_rules or [])
 
+    # THE ADVISORY IMAGE READ (#59). Only when an endpoint is configured, so a
+    # run without one is byte-identical to before -- no call, no sidecar, no
+    # extra report section. Never fatal: the gates above are already decided and
+    # nothing here can change them.
+    fidelity_endpoint = (os.environ.get(FIDELITY_ENDPOINT_ENV) or "").strip()
+    fidelity_model = os.environ.get("IMAGE_MODEL") or FIDELITY_MODEL
+    if fidelity_endpoint:
+        for record in records:
+            record["fidelity_ai"] = _annotate_fidelity(
+                record, out_dir, fidelity_endpoint, fidelity_model)
+
     payload = {
         "tool": "compare_candidates.py",
         "generated": _now(),
@@ -801,6 +890,29 @@ def _compare(traced_dir, spec_path, out_dir=None, source_flag=None, workers=None
                          graded_source=graded_source)
     md += "\n\n## Common to all candidates\n\n%s\n" % (
         ", ".join(common_rules) if common_rules else "(none)")
+
+    # The advisory section, ONLY when an endpoint answered. Absent otherwise, so
+    # a run without one produces the report it always did.
+    if fidelity_endpoint:
+        ok = [r for r in records
+              if (r.get("fidelity_ai") or {}).get("status") == "ok"]
+        md += ("\n\n## Trace fidelity, asked of the images (advisory)\n\n"
+               "%d of %d candidates were sent one image request each to `%s` as "
+               "`%s`. These answers are a TRIAGE read: the deterministic gates "
+               "above remain the source of truth and the choice remains the "
+               "operator's.\n\n" % (len(ok), len(records), fidelity_endpoint,
+                                    fidelity_model))
+        md += "| file | subject preserved (P) | silhouette | sidecar |\n"
+        md += "|---|---|---|---|\n"
+        for record in records:
+            ai = record.get("fidelity_ai") or {}
+            if ai.get("status") == "ok":
+                md += "| %s | %s | %s | %s |\n" % (
+                    record.get("file"), ai.get("subject_preserved"),
+                    ai.get("silhouette"), ai.get("sidecar"))
+            else:
+                md += "| %s | skipped: %s | - | - |\n" % (
+                    record.get("file"), str(ai.get("reason"))[:120])
     with open(os.path.join(out_dir, "%s.comparison.md" % stem), "w",
               encoding="utf-8") as handle:
         handle.write(md)

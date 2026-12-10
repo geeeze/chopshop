@@ -341,3 +341,78 @@ def test_a_dry_run_refuses_a_non_image_file(tmp_path, capsys):
                      "--output", str(tmp_path / "o.json")])
     assert code == 2
     assert "PNG or JPEG" in capsys.readouterr().err
+
+
+# -- trace fidelity and --asset (issue #59) ----------------------------------
+
+
+def _fidelity_artifact(tmp_path):
+    path = tmp_path / "fidelity.json"
+    path.write_text(json.dumps({
+        "candidate": "/sweep/candidate_01.svg.fidelity.png",
+        "source": "/uploads/floral.png",
+        "candidate_index": 1,
+        "measurements": {"mae_art": 104.2},
+    }))
+    return path
+
+
+def test_the_trace_fidelity_profile_is_image_only_and_has_its_own_projector():
+    chosen = jev.profile("trace-fidelity")
+    assert chosen["projector"] == "fidelity"
+    assert set(chosen["questions"]) == set(jev.TRACE_FIDELITY_QUESTIONS)
+    jev.assert_image_only(chosen)
+    assert all("image_visible" in (q.get("requires") or [])
+               for q in chosen["questions"].values())
+
+
+def test_the_fidelity_projector_keeps_only_the_basenames():
+    state = jev.project_fidelity({"candidate": "/a/b/candidate_01.png",
+                                  "source": "/x/y/floral.png"})
+    assert state["candidate"] == "candidate_01.png"
+    assert state["source"] == "floral.png"
+    with pytest.raises(ValueError, match="candidate"):
+        jev.project_fidelity({"source": "x.png"})
+
+
+def test_a_dry_run_with_two_assets_substitutes_each_reference(tmp_path):
+    candidate = tmp_path / "cand.png"
+    candidate.write_bytes(GOOD)
+    source = tmp_path / "src.jpg"
+    source.write_bytes(jpeg(800, 600))
+    out = tmp_path / "o.json"
+
+    code = jev.main([str(_fidelity_artifact(tmp_path)), "--profile", "trace-fidelity",
+                     "--asset", f"candidate={candidate}",
+                     "--asset", f"source={source}",
+                     "--dry-run", "--output", str(out)])
+    assert code == 0
+
+    request = json.loads(out.read_text())["request"]
+    assert len(request["assets"]) == 2, "one asset per picture"
+    assert "{{" not in json.dumps(request["questions"]), "every token was substituted"
+    blob = json.dumps(request["questions"])
+    for reference in request["assets"]:
+        assert reference in blob, "each asset is named where its role appears"
+    assert request["model"] == "jev-1.14.0"
+    assert request["state"]["evidence"]["image_visible"] is True
+
+
+def test_an_asset_missing_a_role_is_refused_by_name(tmp_path, capsys):
+    candidate = tmp_path / "cand.png"
+    candidate.write_bytes(GOOD)
+    code = jev.main([str(_fidelity_artifact(tmp_path)), "--profile", "trace-fidelity",
+                     "--asset", f"candidate={candidate}", "--dry-run",
+                     "--output", str(tmp_path / "o.json")])
+    assert code == 2
+    assert "source" in capsys.readouterr().err
+
+
+def test_image_and_asset_in_one_call_are_refused(tmp_path, capsys):
+    image = tmp_path / "frame.png"
+    image.write_bytes(GOOD)
+    code = jev.main([str(_artifact(tmp_path)), "--profile", "image-visibility",
+                     "--image", str(image), "--asset", f"candidate={image}",
+                     "--dry-run", "--output", str(tmp_path / "o.json")])
+    assert code == 2
+    assert "different shapes" in capsys.readouterr().err

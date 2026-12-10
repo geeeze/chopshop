@@ -66,6 +66,16 @@ and zero advisories. The old image is kept as
 and the numbers quoted throughout `scripts/NODE_REDUCTION.md` were measured on
 it.
 
+**The advisory image read (#59).** When `IMAGE_ENDPOINT` is set, each candidate
+that rendered is also sent to the annotator's `trace-fidelity` profile with its
+source (`--asset candidate=… --asset source=…`), and the answers land in a
+`<stem>.jev.json` sidecar beside the report plus one **advisory** section. It
+changes no gate, no verdict and no ranking: the deterministic numbers above stay
+the source of truth and the choice stays yours. With the variable unset the run
+is exactly what it was before — no call, no sidecar, no section. An image the
+annotator refuses (outside 280–1568 px per side, or not PNG/JPEG) is recorded as
+`skipped` with the annotator's own reason; nothing is resized.
+
 That's the whole workflow. The `--loop` flag turns step 3–4 semi-interactive:
 after the comparison it prints a menu, you pick up to 3 candidates, and it runs
 the print check on each in turn:

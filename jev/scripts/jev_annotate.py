@@ -664,6 +664,40 @@ def project_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def project_fidelity(artifact: dict[str, Any]) -> dict[str, Any]:
+    """The two rasters a traced candidate is judged against, by NAME (issue #59).
+
+    The pictures do not travel in the state: they ride the envelope as assets
+    (see `--asset candidate=... --asset source=...`), so the state carries what
+    the call is ABOUT -- which candidate, which source, and the deterministic
+    numbers the sweep already measured, so a reader can put the advisory answer
+    beside them rather than in place of them.
+
+    Only the basename of each path is kept: the state is sent to a hosted service
+    and a directory layout says nothing about the picture.
+    """
+    if not isinstance(artifact, dict):
+        raise ValueError("expected a JSON object for the fidelity artifact")
+    for field in ("candidate", "source"):
+        value = artifact.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                f"the trace-fidelity profile needs a {field!r} raster path; this "
+                f"file has none"
+            )
+    measurements = artifact.get("measurements")
+    return {
+        "artifact_schema": "trace-fidelity",
+        "candidate": Path(artifact["candidate"]).name,
+        "source": Path(artifact["source"]).name,
+        # Absent rather than null: "not measured" and "measured as null" are the
+        # same statement, and a null invites the service to decide which it is.
+        **({"measurements": measurements} if isinstance(measurements, dict) else {}),
+        **({"candidate_index": artifact["candidate_index"]}
+           if artifact.get("candidate_index") is not None else {}),
+    }
+
+
 def compose_annotation_verdict(
     answers: dict[str, Any],
     questions: dict[str, Any],
@@ -920,6 +954,51 @@ SLOP_QUESTIONS: dict[str, dict[str, Any]] = {
 }
 
 
+# TRACE FIDELITY (issue #59): does a traced candidate still look like the source?
+#
+# The trace stage already renders both halves (`<candidate>.fidelity.png` beside
+# the source raster) and reports whole-image error. That number cannot see the
+# documented failure -- a candidate that keeps a plausible ink mass while
+# discarding the artwork down to a silhouette reads LOW error and passes. These
+# questions ask that directly, of the two pictures.
+#
+# Advisory by construction: this profile is DATA and nothing in jev/ ranks, gates
+# or picks. Its answers are a triage read for the operator, never a pass/fail.
+#
+# The `{{candidate}}` / `{{source}}` tokens are replaced with per-image asset
+# references at build time (see --asset). Tokens rather than the bare words,
+# because a session that replaced the word "source" everywhere would mangle its
+# own instructions.
+TRACE_FIDELITY_QUESTIONS: dict[str, dict[str, Any]] = {
+    "subject_preserved": {
+        "type": "noul",
+        "instructions": (
+            "Look at the image referenced as {{candidate}} and the image referenced "
+            "as {{source}}. Does {{candidate}} preserve the subject and the linework "
+            "of {{source}}? Worth knowing before reading this: the failure it is for "
+            "is a candidate that keeps a plausible amount of ink while the SHAPE is "
+            "lost."
+        ),
+        "requires": ["image_visible"],
+        "criteria": {
+            "true": "The candidate keeps the source's subject and its linework recognisably.",
+            "false": "The subject or the linework is lost, merged or flattened away.",
+        },
+    },
+    "silhouette_collapse": {
+        "type": "choice",
+        "instructions": (
+            "Is {{candidate}} effectively a single-colour silhouette of {{source}}?"
+        ),
+        "requires": ["image_visible"],
+        "criteria": {
+            "not_a_silhouette": "The candidate keeps the source's internal linework and more than one tone.",
+            "silhouette": "The candidate is one flat colour where the source had a subject and detail.",
+        },
+    },
+}
+
+
 def _questions_requiring(*vocabularies: dict[str, dict[str, Any]],
                          requirement: str = "image_visible") -> dict[str, dict[str, Any]]:
     """Every question that declares it cannot be answered without ``requirement``.
@@ -1012,6 +1091,22 @@ PROFILES: dict[str, dict[str, Any]] = {
         "fold": "generic",
         "questions": IMAGE_QUESTIONS,
     },
+    "trace-fidelity": {
+        "id": "trace-fidelity",
+        "title": "Does a traced candidate still look like its source?",
+        "why": (
+            "The trace stage compares a candidate to the source by whole-image "
+            "pixel error, and the documented failure -- a candidate that keeps a "
+            "plausible ink mass while discarding the artwork down to a silhouette "
+            "-- reads LOW error and passes. These questions ask that of the two "
+            "pictures instead of inferring it from a difference number. ADVISORY: "
+            "nothing here ranks, gates or picks; the deterministic gates stay the "
+            "source of truth and the choice stays the operator's."
+        ),
+        "projector": "fidelity",
+        "fold": "generic",
+        "questions": TRACE_FIDELITY_QUESTIONS,
+    },
 }
 
 DEFAULT_PROFILE = "printability"
@@ -1022,6 +1117,8 @@ DEFAULT_PROFILE = "printability"
 PROFILE_INPUTS = {
     "manifest": ("passed", "input", "summary", "findings", "stats", "notes"),
     "artifact": ("prompt", "settings", "generation", "measurements", "evidence"),
+    # issue #59: the two rasters a traced candidate is judged against, by name.
+    "fidelity": ("candidate", "source", "measurements", "candidate_index"),
 }
 
 
@@ -1459,6 +1556,42 @@ def attach_image(request: dict[str, Any], reference: str) -> None:
         )
 
 
+def attach_assets(request: dict[str, Any], references: dict[str, str]) -> None:
+    """Replace ``{{role}}`` tokens with the asset reference for that role.
+
+    For a profile that names its pictures (issue #59: `candidate` and `source`).
+    A token is a deliberate placeholder rather than the bare word, because a
+    session that replaced the word "source" everywhere would mangle its own
+    instructions.
+
+    A leftover token is REFUSED: it means an image the questions asked for was
+    not supplied, and sending the literal `{{source}}` would be a request that
+    silently asked about nothing.
+    """
+    def substitute(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        for role, reference in references.items():
+            value = value.replace("{{%s}}" % role, reference)
+        return value
+
+    for question in request.get("questions", {}).values():
+        question["instructions"] = substitute(question.get("instructions"))
+        if isinstance(question.get("criteria"), dict):
+            question["criteria"] = {
+                key: substitute(value) for key, value in question["criteria"].items()
+            }
+
+    leftover = sorted(set(re.findall(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}",
+                                     json.dumps({"questions": request.get("questions")}))))
+    if leftover:
+        raise ValueError(
+            "no image supplied for " + ", ".join(leftover)
+            + ": pass --asset ROLE=PATH for each (e.g. --asset candidate=a.png "
+              "--asset source=b.png)"
+        )
+
+
 def assert_image_only(chosen: dict[str, Any]) -> None:
     """Refuse --image on a profile that would mix image and text questions.
 
@@ -1870,6 +2003,11 @@ def main(argv: list[str] | None = None) -> int:
              "Requires a profile whose questions ALL require image_visible (e.g. "
              "image-visibility): mixing image questions into a text request is "
              "refused, because it drags down answers that were already calibrated")
+    parser.add_argument(
+        "--asset", action="append", default=None, metavar="ROLE=PATH",
+        help="attach a PNG/JPEG under a ROLE the profile's questions name in "
+             "{{role}} tokens (repeatable; issue #59 uses candidate and source). "
+             "Use --image instead for a profile with a single unnamed picture")
     parser.add_argument("--optional", action="store_true", help="write status=skipped and exit 0 when no key or API call is available")
     parser.add_argument("--profile", default=DEFAULT_PROFILE,
                         help="which question-set TEMPLATE to ask: " + ", ".join(sorted(PROFILES))
@@ -1925,23 +2063,51 @@ def main(argv: list[str] | None = None) -> int:
         chosen = profile(args.profile)
         check_profile(chosen)
         manifest = _read_json(args.manifest)
-        state = (project_manifest(manifest) if chosen["projector"] == "manifest"
-                 else project_artifact(manifest))
-        # The image path (issue #57). A picture can go anywhere text goes, so it
-        # rides the envelope as an asset and its reference is written into the
+        if chosen["projector"] == "manifest":
+            state = project_manifest(manifest)
+        elif chosen["projector"] == "fidelity":
+            # issue #59: the artifact names the two rasters it is about.
+            state = project_fidelity(manifest)
+        else:
+            state = project_artifact(manifest)
+        # The image path (issue #57/#59). A picture can go anywhere text goes, so
+        # it rides the envelope as an asset and its reference is written into the
         # instructions of the questions that declared they need pixels. The
         # profile is checked FIRST: mixing image questions into a text request
         # is refused rather than quietly performed.
+        #
+        # TWO shapes: `--image PATH` for a profile with ONE picture, and
+        # `--asset ROLE=PATH` (repeatable) for a profile that names its pictures
+        # in `{{role}}` tokens. Mixing the two in one call is refused rather than
+        # guessed at.
         assets: dict[str, Any] = {}
+        references: dict[str, str] = {}
         image_reference = None
+        if args.image is not None and args.asset:
+            raise ValueError("--image and --asset are different shapes; use one")
         if args.image is not None:
             assert_image_only(chosen)
             image_reference, asset = image_asset(args.image)
             assets = {image_reference: asset}
             state.setdefault("evidence", {})["image_visible"] = True
+        if args.asset:
+            assert_image_only(chosen)
+            for spec in args.asset:
+                role, sep, path = spec.partition("=")
+                if not sep or not role.strip() or not path.strip():
+                    raise ValueError(f"--asset takes ROLE=PATH, got {spec!r}")
+                role = role.strip()
+                if role in references:
+                    raise ValueError(f"--asset given twice for {role!r}")
+                ref, asset = image_asset(path.strip())
+                references[role] = ref
+                assets[ref] = asset
+            state.setdefault("evidence", {})["image_visible"] = True
         request = build_request(state, args.model, chosen["id"], assets=assets)
         if image_reference:
             attach_image(request, image_reference)
+        if references:
+            attach_assets(request, references)
         output = args.output or default_output(args.manifest)
 
         if args.dry_run:

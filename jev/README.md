@@ -47,6 +47,8 @@ projection, the questions and the fold.
 | `printability` (default) | a preflight manifest | four: the failure signature, the production route, tonal structure, and whether the evidence is actionable |
 | `dataset-translation` | a generation artifact (a prompt plus the measurements of what it produced) | eight: MET-Meme's meme-annotation scheme (minus its two shape-constrained domain fields, which need a free-text answer this service does not have), plus the evidence question |
 | `generation-slop` | a generation artifact whose raster was measured (`slop_*` numbers, see "The slop cannon") | five: whether the frame has structure, whether one colour dominates it, how much structure there is, which slop signature the numbers show, and prompt adherence — the one question that needs pixels: a real answer when a captioner supplied the picture's description ("The captioner" below), `unevidenced` when none did |
+| `image-visibility` | a generation artifact, plus `--image` | four: every question across the vocabularies above that declares `requires: [image_visible]`, DERIVED by filtering rather than authored. Refuses to run on a profile that would mix them with text questions |
+| `trace-fidelity` | an artifact naming a `candidate` and a `source` raster, plus `--asset candidate=… --asset source=…` | two, ADVISORY: does the candidate preserve the source's subject and linework (Noul), and is it effectively a single-colour silhouette (Choice). Nothing ranks or gates on the answers |
 
 ```bash
 python3 scripts/jev_annotate.py --list-profiles

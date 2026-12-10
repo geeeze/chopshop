@@ -545,3 +545,95 @@ def test_zero_graded_with_stale_files_reports_them(tmp_path):
     md = open(os.path.join(out_dir, "art.comparison.md"),
               encoding="utf-8").read()
     assert "candidate_01.svg" in md
+
+
+# -- the advisory image read (issue #59) ------------------------------------
+#
+# The call site shells the annotator, so what is pinned here is the CONTRACT
+# around it: nothing to compare -> skipped; no annotator -> skipped; a real
+# answer -> recorded with its sidecar. It must never be fatal: the gates are
+# already decided by the time this runs.
+
+def _fake_annotator(tmp_path, payload):
+    script = tmp_path / "fake_annotator.py"
+    script.write_text(
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        "out = args[args.index('--output') + 1]\n"
+        "json.dump(%r, open(out, 'w'))\n" % payload,
+        encoding="utf-8")
+    return script
+
+
+def test_the_image_read_is_skipped_without_a_rendered_pair(tmp_path):
+    result = compare_candidates._annotate_fidelity(
+        {"file": "candidate_01.svg", "fidelity": {"measured": False}},
+        str(tmp_path), "https://x/v1/systemone", "jev-1.14.0")
+    assert result["status"] == "skipped"
+    assert "no rendered" in result["reason"]
+
+
+def test_the_image_read_is_skipped_when_no_annotator_exists(tmp_path, monkeypatch):
+    rendered = tmp_path / "r.png"
+    rendered.write_bytes(b"x")
+    source = tmp_path / "s.png"
+    source.write_bytes(b"y")
+    monkeypatch.setenv("JEV_ANNOTATOR", str(tmp_path / "nope.py"))
+    result = compare_candidates._annotate_fidelity(
+        {"file": "c.svg", "fidelity": {"measured": True,
+                                       "rendered": str(rendered),
+                                       "source": str(source)}},
+        str(tmp_path), "https://x/v1/systemone", "jev-1.14.0")
+    assert result["status"] == "skipped"
+    assert "no annotator" in result["reason"]
+
+
+def test_the_image_read_records_both_answers_and_writes_the_sidecar(tmp_path, monkeypatch):
+    rendered = tmp_path / "r.png"
+    rendered.write_bytes(b"x")
+    source = tmp_path / "s.png"
+    source.write_bytes(b"y")
+    fake = _fake_annotator(tmp_path, {
+        "model": "jev-1.14.0",
+        "answers": {"subject_preserved": {"noul": 0.82},
+                    "silhouette_collapse": {"choice": "not_a_silhouette"}},
+    })
+    monkeypatch.setenv("JEV_ANNOTATOR", str(fake))
+
+    result = compare_candidates._annotate_fidelity(
+        {"file": "candidate_01.svg",
+         "fidelity": {"measured": True, "rendered": str(rendered),
+                      "source": str(source), "mae_art": 0.005}},
+        str(tmp_path), "https://x/v1/systemone", "jev-1.14.0")
+
+    assert result["status"] == "ok"
+    assert result["subject_preserved"] == 0.82
+    assert result["silhouette"] == "not_a_silhouette"
+    assert result["sidecar"] == "candidate_01.svg.jev.json"
+    assert (tmp_path / "candidate_01.svg.jev.json").exists()
+    # The artifact the call sends names both pictures and the measured numbers.
+    artifact = json.load(open(tmp_path / "candidate_01.svg.fidelity-artifact.json",
+                              encoding="utf-8"))
+    assert artifact["candidate"] == str(rendered)
+    assert artifact["source"] == str(source)
+    assert artifact["measurements"]["mae_art"] == 0.005
+
+
+def test_a_failing_annotator_is_recorded_not_raised(tmp_path, monkeypatch):
+    rendered = tmp_path / "r.png"
+    rendered.write_bytes(b"x")
+    source = tmp_path / "s.png"
+    source.write_bytes(b"y")
+    broken = tmp_path / "broken.py"
+    broken.write_text("import sys\nsys.stderr.write('image is 279x400; '\n"
+                      "                     'each side must be at least 280px\\n')\n"
+                      "sys.exit(2)\n", encoding="utf-8")
+    monkeypatch.setenv("JEV_ANNOTATOR", str(broken))
+
+    result = compare_candidates._annotate_fidelity(
+        {"file": "c.svg", "fidelity": {"measured": True,
+                                       "rendered": str(rendered),
+                                       "source": str(source)}},
+        str(tmp_path), "https://x/v1/systemone", "jev-1.14.0")
+    assert result["status"] == "skipped"
+    assert "at least 280px" in result["reason"], "the annotator's own refusal is kept"

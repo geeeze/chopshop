@@ -996,6 +996,13 @@ def test_every_shipped_question_key_declares_a_reader():
         for key, readers in expected_decisions[home].items()
         if key in jev.IMAGE_QUESTIONS
     }
+    # The fidelity profile (#59) is ADVISORY: its answers reach the generic fold
+    # and nothing branches on them. That is the whole design -- a triage read for
+    # the operator, never a gate -- so a reader being added here would be the
+    # signal that something started treating it as one.
+    expected_decisions["trace-fidelity"] = {
+        key: {"generic fold -> verdict.values"} for key in jev.TRACE_FIDELITY_QUESTIONS
+    }
 
     for profile_id, profile in jev.PROFILES.items():
         assert profile_id in expected_decisions, (
